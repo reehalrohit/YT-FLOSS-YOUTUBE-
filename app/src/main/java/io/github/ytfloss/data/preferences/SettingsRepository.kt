@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ytfloss.data.model.DownloadEngine
 import io.github.ytfloss.data.model.SponsorAction
+import io.github.ytfloss.data.model.StreamBufferPreset
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.ThemeOption
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +26,9 @@ data class UserSettings(
     val mobileQualityHeight: Int = 480,
     val preferredCodec: io.github.ytfloss.data.model.VideoCodecPreference = io.github.ytfloss.data.model.VideoCodecPreference.AUTO,
     val preferredCaptionLang: String = "",
+    val streamBufferPreset: StreamBufferPreset = StreamBufferPreset.BALANCED,
+    val streamCacheEnabled: Boolean = true,
+    val showBufferIndicator: Boolean = true,
     val defaultDownloadQuality: String = "1080p",
     val wifiOnlyDownloads: Boolean = false,
     val embedSubtitles: Boolean = true,
@@ -94,6 +98,9 @@ class SettingsRepository(private val context: Context) {
         val MOBILE_QUALITY = intPreferencesKey("mobile_quality_height")
         val PREFERRED_CODEC = stringPreferencesKey("preferred_codec")
         val PREFERRED_CAPTION_LANG = stringPreferencesKey("preferred_caption_lang")
+        val STREAM_BUFFER_PRESET = stringPreferencesKey("stream_buffer_preset")
+        val STREAM_CACHE_ENABLED = booleanPreferencesKey("stream_cache_enabled")
+        val SHOW_BUFFER_INDICATOR = booleanPreferencesKey("show_buffer_indicator")
         val DOWNLOAD_QUALITY = stringPreferencesKey("default_download_quality")
         val WIFI_ONLY_DL = booleanPreferencesKey("wifi_only_downloads")
         val EMBED_SUBS = booleanPreferencesKey("embed_subtitles")
@@ -156,6 +163,11 @@ class SettingsRepository(private val context: Context) {
                 runCatching { io.github.ytfloss.data.model.VideoCodecPreference.valueOf(it) }.getOrNull()
             } ?: io.github.ytfloss.data.model.VideoCodecPreference.AUTO,
             preferredCaptionLang = p[Keys.PREFERRED_CAPTION_LANG].orEmpty(),
+            streamBufferPreset = p[Keys.STREAM_BUFFER_PRESET]?.let {
+                runCatching { StreamBufferPreset.valueOf(it) }.getOrNull()
+            } ?: StreamBufferPreset.BALANCED,
+            streamCacheEnabled = p[Keys.STREAM_CACHE_ENABLED] ?: true,
+            showBufferIndicator = p[Keys.SHOW_BUFFER_INDICATOR] ?: true,
             defaultDownloadQuality = p[Keys.DOWNLOAD_QUALITY] ?: "1080p",
             wifiOnlyDownloads = p[Keys.WIFI_ONLY_DL] ?: false,
             embedSubtitles = p[Keys.EMBED_SUBS] ?: true,
@@ -215,6 +227,15 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMobileQuality(height: Int) { context.dataStore.edit { it[Keys.MOBILE_QUALITY] = height } }
     suspend fun setPreferredCodec(codec: io.github.ytfloss.data.model.VideoCodecPreference) { context.dataStore.edit { it[Keys.PREFERRED_CODEC] = codec.name } }
     suspend fun setPreferredCaptionLang(lang: String) { context.dataStore.edit { it[Keys.PREFERRED_CAPTION_LANG] = lang } }
+    suspend fun setStreamBufferPreset(preset: StreamBufferPreset) {
+        context.dataStore.edit { it[Keys.STREAM_BUFFER_PRESET] = preset.name }
+        context.getSharedPreferences(BUFFER_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(BUFFER_PRESET_KEY, preset.name)
+            .apply()
+    }
+    suspend fun setStreamCacheEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.STREAM_CACHE_ENABLED] = enabled } }
+    suspend fun setShowBufferIndicator(enabled: Boolean) { context.dataStore.edit { it[Keys.SHOW_BUFFER_INDICATOR] = enabled } }
     suspend fun setWifiOnlyDownloads(enabled: Boolean) { context.dataStore.edit { it[Keys.WIFI_ONLY_DL] = enabled } }
     suspend fun setEmbedSubtitles(enabled: Boolean) { context.dataStore.edit { it[Keys.EMBED_SUBS] = enabled } }
     suspend fun setDownloadEmbedThumbnail(enabled: Boolean) { context.dataStore.edit { it[Keys.DL_EMBED_THUMB] = enabled } }
@@ -267,5 +288,23 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun resetAllDefaults() {
         context.dataStore.edit { it.clear() }
+        context.getSharedPreferences(BUFFER_PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    companion object {
+        private const val BUFFER_PREFS_NAME = "yt_floss_buffer_mirror"
+        private const val BUFFER_PRESET_KEY = "stream_buffer_preset"
+
+        /**
+         * Fast synchronous read used when creating ExoPlayer's DefaultLoadControl
+         * before DataStore's async Flow emits.
+         */
+        fun readBufferPresetSync(context: Context): StreamBufferPreset {
+            val raw = context.applicationContext
+                .getSharedPreferences(BUFFER_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(BUFFER_PRESET_KEY, null)
+            return raw?.let { runCatching { StreamBufferPreset.valueOf(it) }.getOrNull() }
+                ?: StreamBufferPreset.BALANCED
+        }
     }
 }

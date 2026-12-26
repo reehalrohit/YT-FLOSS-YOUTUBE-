@@ -154,6 +154,8 @@ fun PlayerScreen(
     isPlaying: Boolean = exoPlayer.isPlaying,
     isBuffering: Boolean = false,
     bufferedProgress: Float = 0f,
+    bufferedAheadMs: Long = 0L,
+    showBufferIndicator: Boolean = true,
     isAtLiveEdge: Boolean = true,
     defaultPlaybackSpeed: Float = 1.0f,
     sponsorSegments: List<SponsorSegment> = emptyList(),
@@ -860,6 +862,24 @@ fun PlayerScreen(
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                                     color = Color.White,
                                 )
+                                if (showBufferIndicator) {
+                                    val bufLabel = UserControlHelpers.formatBufferBadge(bufferedAheadMs, isBuffering)
+                                    if (bufLabel.isNotBlank()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (isBuffering) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                                        ) {
+                                            Text(
+                                                text = bufLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             if (activeChapter != null) {
@@ -1062,15 +1082,31 @@ fun PlayerScreen(
                 }
             }
 
-            // Initial stream extraction spinner (when controls hidden so there aren't two spinners)
-            if (isLoading && (!controlsVisible || isLocked)) {
+            // Initial extraction or mid-stream rebuffering spinner when controls are hidden/locked
+            if ((isLoading || isBuffering) && (!controlsVisible || isLocked)) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
+                        .background(Color.Black.copy(alpha = if (isLoading) 0.45f else 0.25f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = Color.White)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White)
+                        if (showBufferIndicator) {
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.65f),
+                            ) {
+                                Text(
+                                    text = if (isLoading) "Loading stream…" else "Buffering…",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

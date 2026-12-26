@@ -73,6 +73,58 @@ enum class VideoCodecPreference(val label: String, val shortLabel: String) {
     AV1("AV1 (Data Saver)", "AV1"),
 }
 
+enum class StreamBufferPreset(
+    val shortLabel: String,
+    val detailLabel: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val backBufferDurationMs: Int,
+    val targetBufferBytes: Int,
+) {
+    DATA_SAVER(
+        shortLabel = "Data Saver",
+        detailLabel = "10–25s ahead · 5s back · 24 MB cap",
+        minBufferMs = 10_000,
+        maxBufferMs = 25_000,
+        bufferForPlaybackMs = 1_500,
+        bufferForPlaybackAfterRebufferMs = 3_000,
+        backBufferDurationMs = 5_000,
+        targetBufferBytes = 24 * 1024 * 1024,
+    ),
+    BALANCED(
+        shortLabel = "Balanced",
+        detailLabel = "15–50s ahead · 15s back · 48 MB cap",
+        minBufferMs = 15_000,
+        maxBufferMs = 50_000,
+        bufferForPlaybackMs = 1_500,
+        bufferForPlaybackAfterRebufferMs = 3_000,
+        backBufferDurationMs = 15_000,
+        targetBufferBytes = 48 * 1024 * 1024,
+    ),
+    HIGH(
+        shortLabel = "High",
+        detailLabel = "30s–2m ahead · 30s back · 96 MB cap",
+        minBufferMs = 30_000,
+        maxBufferMs = 120_000,
+        bufferForPlaybackMs = 2_500,
+        bufferForPlaybackAfterRebufferMs = 5_000,
+        backBufferDurationMs = 30_000,
+        targetBufferBytes = 96 * 1024 * 1024,
+    ),
+    ULTRA(
+        shortLabel = "Max",
+        detailLabel = "1–5m ahead · 60s back · 192 MB cap",
+        minBufferMs = 60_000,
+        maxBufferMs = 300_000,
+        bufferForPlaybackMs = 3_000,
+        bufferForPlaybackAfterRebufferMs = 6_000,
+        backBufferDurationMs = 60_000,
+        targetBufferBytes = 192 * 1024 * 1024,
+    ),
+}
+
 data class StreamOption(
     val url: String,
     val qualityLabel: String,

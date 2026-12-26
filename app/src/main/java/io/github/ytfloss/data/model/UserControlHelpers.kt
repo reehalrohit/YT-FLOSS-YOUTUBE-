@@ -132,6 +132,33 @@ object UserControlHelpers {
         return (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     }
 
+    fun computeBufferedAheadMs(bufferedPositionMs: Long, positionMs: Long): Long {
+        if (bufferedPositionMs <= 0L) return 0L
+        return (bufferedPositionMs - positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    }
+
+    fun formatBufferBadge(bufferedAheadMs: Long, isBuffering: Boolean): String {
+        if (isBuffering) return "Buffering…"
+        val secs = (bufferedAheadMs / 1000L).coerceAtLeast(0L)
+        if (secs <= 0L) return ""
+        return if (secs >= 60L) {
+            val m = secs / 60L
+            val s = secs % 60L
+            if (s == 0L) "+${m}m buf" else "+${m}m ${s}s buf"
+        } else {
+            "+${secs}s buf"
+        }
+    }
+
+    fun formatBytesCompact(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+            safe >= 1024L -> String.format(Locale.US, "%.0f KB", safe / 1024.0)
+            else -> "$safe B"
+        }
+    }
+
     fun findActiveChapter(chapters: List<ChapterItem>, positionSeconds: Long): ChapterItem? {
         if (chapters.isEmpty() || positionSeconds < 0L) return null
         return chapters

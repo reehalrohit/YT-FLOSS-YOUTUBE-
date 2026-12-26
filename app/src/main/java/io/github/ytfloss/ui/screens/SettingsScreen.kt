@@ -55,8 +55,10 @@ import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.ReleaseInfo
 import io.github.ytfloss.data.model.DownloadEngine
 import io.github.ytfloss.data.model.SponsorAction
+import io.github.ytfloss.data.model.StreamBufferPreset
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.ThemeOption
+import io.github.ytfloss.data.model.UserControlHelpers
 import io.github.ytfloss.data.model.VideoCodecPreference
 import io.github.ytfloss.data.preferences.UserSettings
 import io.github.ytfloss.security.YouTubeAccountState
@@ -75,6 +77,7 @@ fun SettingsScreen(
     crashReportsCount: Int = 0,
     accountState: YouTubeAccountState = YouTubeAccountState(),
     lastFmPendingCount: Int = 0,
+    streamCacheUsedBytes: Long = 0L,
     onBack: () -> Unit,
     onThemeSelected: (ThemeOption) -> Unit,
     onStartTabSelected: (String) -> Unit = {},
@@ -92,6 +95,10 @@ fun SettingsScreen(
     onMobileQualitySelected: (Int) -> Unit = {},
     onPreferredCodecSelected: (VideoCodecPreference) -> Unit = {},
     onPreferredCaptionSelected: (String) -> Unit = {},
+    onStreamBufferPresetSelected: (StreamBufferPreset) -> Unit = {},
+    onStreamCacheEnabledChanged: (Boolean) -> Unit = {},
+    onShowBufferIndicatorChanged: (Boolean) -> Unit = {},
+    onClearStreamCache: () -> Unit = {},
     onWifiOnlyDownloadsChanged: (Boolean) -> Unit = {},
     onEmbedSubsChanged: (Boolean) -> Unit,
     onDownloadEmbedThumbChanged: (Boolean) -> Unit = {},
@@ -259,6 +266,37 @@ fun SettingsScreen(
                             VideoCodecPreference.entries.firstOrNull { it.shortLabel == lbl }?.let(onPreferredCodecSelected)
                         },
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Text("Video / stream buffer", style = MaterialTheme.typography.titleSmall)
+                    FlowFilterChipRow(
+                        chips = StreamBufferPreset.entries.map { it.shortLabel },
+                        selectedChip = settings.streamBufferPreset.shortLabel,
+                        onChipSelected = { lbl ->
+                            StreamBufferPreset.entries.firstOrNull { it.shortLabel == lbl }?.let(onStreamBufferPresetSelected)
+                        },
+                    )
+                    Text(
+                        text = "${settings.streamBufferPreset.detailLabel} (RAM size applies on restart)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    ToggleRow("Disk stream cache (256 MB LRU)", settings.streamCacheEnabled, onStreamCacheEnabledChanged)
+                    ToggleRow("Show buffer indicator in player", settings.showBufferIndicator, onShowBufferIndicatorChanged)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Cached: ${UserControlHelpers.formatBytesCompact(streamCacheUsedBytes)} / 256 MB",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = onClearStreamCache) {
+                            Text("Clear buffer")
+                        }
+                    }
                     ToggleRow("Wi-Fi only downloads", settings.wifiOnlyDownloads, onWifiOnlyDownloadsChanged)
                 }
             }

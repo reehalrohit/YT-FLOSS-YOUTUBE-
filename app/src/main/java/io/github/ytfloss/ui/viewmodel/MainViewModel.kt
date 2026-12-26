@@ -43,6 +43,7 @@ import io.github.ytfloss.data.model.DownloadMode
 import io.github.ytfloss.data.model.DownloadTask
 import io.github.ytfloss.data.model.RepeatMode
 import io.github.ytfloss.data.model.SponsorAction
+import io.github.ytfloss.data.model.StreamBufferPreset
 import io.github.ytfloss.data.model.StreamDetails
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.SubtitleOption
@@ -52,6 +53,7 @@ import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.data.playback.AudioEqState
 import io.github.ytfloss.data.playback.PlaybackService
 import io.github.ytfloss.data.playback.SharedPlayerHolder
+import io.github.ytfloss.data.playback.StreamCacheHolder
 import io.github.ytfloss.data.preferences.UserSettings
 import io.github.ytfloss.security.CrashReportEntry
 import io.github.ytfloss.security.CrashReporter
@@ -105,6 +107,7 @@ data class PlaybackProgress(
     val durationMs: Long = 0L,
     val progress: Float = 0f,
     val bufferedProgress: Float = 0f,
+    val bufferedAheadMs: Long = 0L,
     val pendingManualSkip: SponsorSegment? = null,
     val isAtLiveEdge: Boolean = true,
 )
@@ -313,6 +316,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _lastFmPendingCount = MutableStateFlow(lastFmClient.pendingQueueSize())
     val lastFmPendingCount: StateFlow<Int> = _lastFmPendingCount.asStateFlow()
+
+    private val _streamCacheUsedBytes = MutableStateFlow(0L)
+    val streamCacheUsedBytes: StateFlow<Long> = _streamCacheUsedBytes.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -559,6 +565,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
                     val progress = if (!isLive && dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
                     val bufferedProgress = if (isLive) 0f else UserControlHelpers.computeBufferedProgress(bufferedPos, dur)
+                    val bufferedAheadMs = UserControlHelpers.computeBufferedAheadMs(bufferedPos, pos)
                     val atLiveEdge = if (isLive) {
                         val liveOffset = exoPlayer.currentLiveOffset
                         liveOffset == C.TIME_UNSET || liveOffset < 12_000L
@@ -619,6 +626,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         durationMs = dur,
                         progress = progress,
                         bufferedProgress = bufferedProgress,
+                        bufferedAheadMs = bufferedAheadMs,
                         pendingManualSkip = manualPrompt,
                         isAtLiveEdge = atLiveEdge,
                     )
@@ -1150,6 +1158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hlsUrlHint = hlsUrlHint,
             dashUrlHint = dashUrlHint,
             context = app,
+            useDiskCache = settings.value.streamCacheEnabled,
         )
 
         fadeInJob?.cancel()
@@ -1930,6 +1939,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setMobileQuality(height: Int) = viewModelScope.launch { settingsRepo.setMobileQuality(height) }
     fun setPreferredCodec(codec: VideoCodecPreference) = viewModelScope.launch { settingsRepo.setPreferredCodec(codec) }
     fun setPreferredCaptionLang(lang: String) = viewModelScope.launch { settingsRepo.setPreferredCaptionLang(lang) }
+    fun setStreamBufferPreset(preset: StreamBufferPreset) = viewModelScope.launch {
+        settingsRepo.setStreamBufferPreset(preset)
+        val restartNote = if (preset != SharedPlayerHolder.currentBufferPreset()) " (restart app to resize RAM buffer)" else ""
+        _toastMessage.value = "Buffer preset: ${preset.shortLabel}$restartNote"
+    }
+    fun setStreamCacheEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setStreamCacheEnabled(enabled)
+        _toastMessage.value = if (enabled) "Disk stream cache ON (256 MB LRU)" else "Disk stream cache OFF"
+    }
+    fun setShowBufferIndicator(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowBufferIndicator(enabled) }
+    fun refreshStreamCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _streamCacheUsedBytes.value = StreamCacheHolder.getUsedBytes(app)
+        }
+    }
+    fun clearStreamCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            StreamCacheHolder.clear(app)
+            _streamCacheUsedBytes.value = StreamCacheHolder.getUsedBytes(app)
+            _toastMessage.value = "Stream buffer cache cleared"
+        }
+    }
     fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { settingsRepo.setWifiOnlyDownloads(enabled) }
     fun setEmbedSubtitles(enabled: Boolean) = viewModelScope.launch { settingsRepo.setEmbedSubtitles(enabled) }
     fun setDownloadEmbedThumbnail(enabled: Boolean) = viewModelScope.launch { settingsRepo.setDownloadEmbedThumbnail(enabled) }
@@ -2074,6 +2105,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllCaches() {
         viewModelScope.launch(Dispatchers.IO) {
             repo.clearStreamCache()
+            StreamCacheHolder.clear(app)
+            _streamCacheUsedBytes.value = StreamCacheHolder.getUsedBytes(app)
             HomeFeedCache.clear(app)
             communityApis.clearCaches()
             lrclibClient.clearCache()

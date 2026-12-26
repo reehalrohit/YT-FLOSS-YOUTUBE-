@@ -392,6 +392,7 @@ private fun YtFlossAppRoot(
     val isLoadingLocalMusic by viewModel.isLoadingLocalMusic.collectAsState()
     val eqState by viewModel.eqState.collectAsState()
     val lastFmPendingCount by viewModel.lastFmPendingCount.collectAsState()
+    val streamCacheUsedBytes by viewModel.streamCacheUsedBytes.collectAsState()
     val pendingChannelUrl by viewModel.pendingChannelUrl.collectAsState()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsState()
     val sleepAtEndOfMedia by viewModel.sleepAtEndOfMedia.collectAsState()
@@ -573,7 +574,9 @@ private fun YtFlossAppRoot(
                         onPlayLocal = viewModel::playLocalDownload,
                     )
 
-                    SubRoute.Settings -> SettingsScreen(
+                    SubRoute.Settings -> {
+                        LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
+                        SettingsScreen(
                         settings = settings,
                         ytDlpVersion = ytDlpVersion,
                         ytDlpUpdateStatus = ytDlpUpdateStatus,
@@ -584,6 +587,7 @@ private fun YtFlossAppRoot(
                         crashReportsCount = crashReports.size,
                         accountState = accountState,
                         lastFmPendingCount = lastFmPendingCount,
+                        streamCacheUsedBytes = streamCacheUsedBytes,
                         onBack = { subRoute = SubRoute.None },
                         onThemeSelected = viewModel::setTheme,
                         onStartTabSelected = viewModel::setDefaultStartTab,
@@ -601,6 +605,10 @@ private fun YtFlossAppRoot(
                         onMobileQualitySelected = viewModel::setMobileQuality,
                         onPreferredCodecSelected = viewModel::setPreferredCodec,
                         onPreferredCaptionSelected = viewModel::setPreferredCaptionLang,
+                        onStreamBufferPresetSelected = viewModel::setStreamBufferPreset,
+                        onStreamCacheEnabledChanged = viewModel::setStreamCacheEnabled,
+                        onShowBufferIndicatorChanged = viewModel::setShowBufferIndicator,
+                        onClearStreamCache = viewModel::clearStreamCache,
                         onWifiOnlyDownloadsChanged = viewModel::setWifiOnlyDownloads,
                         onEmbedSubsChanged = viewModel::setEmbedSubtitles,
                         onDownloadEmbedThumbChanged = viewModel::setDownloadEmbedThumbnail,
@@ -653,6 +661,7 @@ private fun YtFlossAppRoot(
                         onClearCaches = viewModel::clearAllCaches,
                         onResetDefaults = viewModel::resetAllSettings,
                     )
+                    }
 
                     SubRoute.Account -> AccountSignInScreen(
                         accountState = accountState,
@@ -991,6 +1000,8 @@ private fun PlayerScreenOverlay(
         isPlaying = playerState.isPlaying,
         isBuffering = playerState.isBuffering,
         bufferedProgress = progress.bufferedProgress,
+        bufferedAheadMs = progress.bufferedAheadMs,
+        showBufferIndicator = settings.showBufferIndicator,
         isAtLiveEdge = progress.isAtLiveEdge,
         defaultPlaybackSpeed = settings.defaultPlaybackSpeed,
         sponsorSegments = playerState.sponsorSegments,
