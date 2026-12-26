@@ -865,6 +865,7 @@ private fun YtFlossAppRoot(
                             tasteProfile = tasteProfile,
                             crashReportsCount = crashReports.size,
                             accountState = accountState,
+                            accountSyncState = accountSyncState,
                             onHistoryClick = { subRoute = SubRoute.History },
                             onPlaylistsClick = { subRoute = SubRoute.Playlists },
                             onWatchLaterClick = { subRoute = SubRoute.WatchLater },
@@ -874,6 +875,7 @@ private fun YtFlossAppRoot(
                             onSavedShortsClick = { subRoute = SubRoute.SavedShorts },
                             onSettingsClick = { subRoute = SubRoute.Settings },
                             onAccountClick = { subRoute = SubRoute.Account },
+                            onSyncAccountClick = { viewModel.syncYouTubeAccountData(silent = false) },
                             onCrashReportsClick = {
                                 viewModel.refreshCrashReports()
                                 subRoute = SubRoute.CrashReports

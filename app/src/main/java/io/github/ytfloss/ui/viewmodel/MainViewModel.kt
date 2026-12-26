@@ -155,6 +155,9 @@ data class AccountSyncState(
     val isSyncing: Boolean = false,
     val lastSyncedAtMs: Long = 0L,
     val lastSummary: String = "",
+    val accountName: String = "",
+    val accountHandle: String = "",
+    val accountAvatarUrl: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -1940,12 +1943,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _accountSyncState.update { it.copy(isSyncing = true, errorMessage = null) }
             val region = settings.value.contentCountry
+            var profileName = _accountSyncState.value.accountName
+            var profileHandle = _accountSyncState.value.accountHandle
+            var profileAvatar = _accountSyncState.value.accountAvatarUrl
             var recsCount = 0
             var histAdded = 0
+            var subsAdded = 0
             var wlAdded = 0
             var likedAdded = 0
+            var likedMusicAdded = 0
             var playlistsSynced = 0
             var firstError: String? = null
+
+            // 0. Account profile (display name / handle / avatar)
+            innerTubeClient.fetchAccountProfile(region)
+                .onSuccess { profile ->
+                    if (profile != null) {
+                        profileName = profile.name
+                        profileHandle = profile.handle
+                        profileAvatar = profile.avatarUrl
+                    }
+                }
 
             // 1. Personalized Home recommendations
             innerTubeClient.fetchHomeRecommendations(region)
@@ -1969,13 +1987,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .onFailure { firstError = firstError ?: it.message }
             }
 
-            // 3. Watch Later (WL) & Liked Videos (LL)
+            // 3. Subscribed channels list (FEchannels)
+            innerTubeClient.fetchSubscribedChannels(region)
+                .onSuccess { channels ->
+                    subsAdded = repo.syncSubscribedChannels(channels)
+                }
+                .onFailure { firstError = firstError ?: it.message }
+
+            // 4. Watch Later (WL), Liked Videos (LL), and Liked Music (LM)
             innerTubeClient.fetchPlaylistVideos("WL", region)
                 .onSuccess { wl -> wlAdded = repo.syncSavedBucket(MediaRepository.BUCKET_WATCH_LATER, wl) }
             innerTubeClient.fetchPlaylistVideos("LL", region)
                 .onSuccess { ll -> likedAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_VIDEO, ll) }
+            innerTubeClient.fetchPlaylistVideos("LM", region)
+                .onSuccess { lm -> likedMusicAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_MUSIC, lm.map { it.copy(isMusic = true) }) }
 
-            // 4. Custom user Playlists (cap at 20 to stay polite with rate limits)
+            // 5. Custom user Playlists (cap at 20 to stay polite with rate limits)
             innerTubeClient.fetchAccountPlaylists(region)
                 .onSuccess { summaries ->
                     for (pl in summaries.take(20)) {
@@ -1988,7 +2015,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { firstError = firstError ?: it.message }
 
-            // 5. Refresh account subscriptions feed
+            // 6. Refresh account subscriptions video feed
             innerTubeClient.fetchSubscriptionsFeed(region)
                 .onSuccess { subFeed ->
                     if (subFeed.isNotEmpty()) {
@@ -1998,10 +2025,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val summaryParts = buildList {
                 if (recsCount > 0) add("$recsCount recs")
+                if (subsAdded > 0) add("+$subsAdded channels")
                 if (playlistsSynced > 0) add("$playlistsSynced playlists")
                 if (histAdded > 0) add("+$histAdded history")
                 if (wlAdded > 0) add("+$wlAdded Watch Later")
                 if (likedAdded > 0) add("+$likedAdded liked")
+                if (likedMusicAdded > 0) add("+$likedMusicAdded music")
             }
             val summary = if (summaryParts.isNotEmpty()) {
                 summaryParts.joinToString(" · ")
@@ -2010,7 +2039,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 ""
             }
-            val fatalError = if (recsCount == 0 && playlistsSynced == 0 && histAdded == 0 && wlAdded == 0 && likedAdded == 0) {
+            val fatalError = if (recsCount == 0 && subsAdded == 0 && playlistsSynced == 0 && histAdded == 0 && wlAdded == 0 && likedAdded == 0 && likedMusicAdded == 0) {
                 firstError
             } else {
                 null
@@ -2019,6 +2048,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isSyncing = false,
                 lastSyncedAtMs = if (fatalError == null) System.currentTimeMillis() else _accountSyncState.value.lastSyncedAtMs,
                 lastSummary = summary,
+                accountName = profileName,
+                accountHandle = profileHandle,
+                accountAvatarUrl = profileAvatar,
                 errorMessage = fatalError,
             )
             if (!silent) {

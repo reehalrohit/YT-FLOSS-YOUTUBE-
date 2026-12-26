@@ -1,5 +1,6 @@
 package io.github.ytfloss.data.community
 
+import io.github.ytfloss.data.db.SubscriptionEntity
 import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.security.YouTubeCookieStore
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -27,56 +29,116 @@ data class AccountPlaylistSummary(
     val itemCountHint: Int = 0,
 )
 
+data class AccountProfile(
+    val name: String,
+    val handle: String = "",
+    val avatarUrl: String? = null,
+)
+
 /**
  * Authenticated, HTTPS-only YouTube Web InnerTube client used strictly when the user
  * opts into signing in with their Google/YouTube account cookies.
  *
- * Fetches personalized Home recommendations (FEwhat_to_watch), Watch History (FEhistory),
- * Subscriptions feed (FEsubscriptions), saved Playlists (FEplaylist_aggregation / FElibrary),
- * Watch Later (VLWL), and Liked Videos (VLLL). Cookies & SAPISID are never logged.
+ * Syncs:
+ * - Account profile name / handle / avatar (account/account_menu)
+ * - Personalized Home recommendations (FEwhat_to_watch)
+ * - Watch History (FEhistory, up to 2 pages)
+ * - Subscribed channels list (FEchannels, up to 2 pages) & feed (FEsubscriptions)
+ * - Saved custom playlists (FEplaylist_aggregation / FElibrary -> VL<id>)
+ * - Watch Later (VLWL), Liked Videos (VLLL), and Liked Music (VLLM)
+ *
+ * Cookies & SAPISID are never logged or sent outside https://www.youtube.com.
  */
 class YouTubeInnerTubeClient(
     private val cookieStore: YouTubeCookieStore,
     private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
 ) {
+    suspend fun fetchAccountProfile(regionCode: String = "IN"): Result<AccountProfile?> =
+        postInnerTube(ACCOUNT_MENU_URL, browseId = null, continuation = null, regionCode = regionCode)
+            .map { parseAccountProfile(it) }
+
     suspend fun fetchHomeRecommendations(regionCode: String = "IN"): Result<List<VideoItem>> =
-        browseVideos("FEwhat_to_watch", regionCode, maxItems = 60)
+        browseVideos("FEwhat_to_watch", regionCode, maxItems = 80, followPages = 1)
 
     suspend fun fetchWatchHistory(regionCode: String = "IN"): Result<List<VideoItem>> =
-        browseVideos("FEhistory", regionCode, maxItems = 80)
+        browseVideos("FEhistory", regionCode, maxItems = 150, followPages = 2)
 
     suspend fun fetchSubscriptionsFeed(regionCode: String = "IN"): Result<List<VideoItem>> =
-        browseVideos("FEsubscriptions", regionCode, maxItems = 60)
+        browseVideos("FEsubscriptions", regionCode, maxItems = 80, followPages = 1)
+
+    suspend fun fetchSubscribedChannels(regionCode: String = "IN"): Result<List<SubscriptionEntity>> =
+        runCatching {
+            val out = linkedMapOf<String, SubscriptionEntity>()
+            val first = browseJson("FEchannels", regionCode).getOrThrow()
+            ensureLoggedIn(first)
+            parseChannels(first).forEach { out.putIfAbsent(it.channelUrl, it) }
+
+            val nextToken = extractContinuationToken(first)
+            if (!nextToken.isNullOrBlank() && out.size < 200) {
+                browseContinuationJson(nextToken, regionCode).getOrNull()?.let { page2 ->
+                    parseChannels(page2).forEach { out.putIfAbsent(it.channelUrl, it) }
+                }
+            }
+            out.values.toList()
+        }
 
     suspend fun fetchPlaylistVideos(playlistId: String, regionCode: String = "IN"): Result<List<VideoItem>> {
         val cleanId = playlistId.trim().removePrefix("VL")
         if (cleanId.isBlank()) return Result.success(emptyList())
-        return browseVideos("VL$cleanId", regionCode, maxItems = 120)
+        return browseVideos("VL$cleanId", regionCode, maxItems = 200, followPages = 2)
     }
 
     suspend fun fetchAccountPlaylists(regionCode: String = "IN"): Result<List<AccountPlaylistSummary>> {
         val first = browseJson("FEplaylist_aggregation", regionCode)
+            .onSuccess { ensureLoggedIn(it) }
             .map { parsePlaylists(it) }
         if (first.isSuccess && !first.getOrNull().isNullOrEmpty()) {
             return first
         }
-        return browseJson("FElibrary", regionCode).map { parsePlaylists(it) }
+        return browseJson("FElibrary", regionCode).map { root ->
+            ensureLoggedIn(root)
+            parsePlaylists(root)
+        }
     }
 
     private suspend fun browseVideos(
         browseId: String,
         regionCode: String,
         maxItems: Int,
-    ): Result<List<VideoItem>> = browseJson(browseId, regionCode).map { root ->
-        parseVideos(root, maxItems = maxItems)
+        followPages: Int = 1,
+    ): Result<List<VideoItem>> = runCatching {
+        val out = linkedMapOf<String, VideoItem>()
+        var current = browseJson(browseId, regionCode).getOrThrow()
+        ensureLoggedIn(current)
+        parseVideos(current, maxItems = maxItems).forEach { out.putIfAbsent(it.id, it) }
+
+        var pagesFetched = 1
+        while (pagesFetched < followPages && out.size < maxItems) {
+            val token = extractContinuationToken(current) ?: break
+            val nextPage = browseContinuationJson(token, regionCode).getOrNull() ?: break
+            val before = out.size
+            parseVideos(nextPage, maxItems = maxItems - before).forEach { out.putIfAbsent(it.id, it) }
+            if (out.size == before) break
+            current = nextPage
+            pagesFetched++
+        }
+        out.values.toList()
     }
 
-    private suspend fun browseJson(
-        browseId: String,
+    private suspend fun browseJson(browseId: String, regionCode: String): Result<JsonObject> =
+        postInnerTube(BROWSE_URL, browseId = browseId, continuation = null, regionCode = regionCode)
+
+    private suspend fun browseContinuationJson(token: String, regionCode: String): Result<JsonObject> =
+        postInnerTube(BROWSE_URL, browseId = null, continuation = token, regionCode = regionCode)
+
+    private suspend fun postInnerTube(
+        url: String,
+        browseId: String?,
+        continuation: String?,
         regionCode: String,
     ): Result<JsonObject> = withContext(Dispatchers.IO) {
         runCatching {
-            val cookieHeader = cookieStore.cookieHeaderForUrl(BROWSE_URL)
+            val cookieHeader = cookieStore.cookieHeaderForUrl(url)
             require(!cookieHeader.isNullOrBlank()) { "Sign in to sync YouTube account data" }
 
             val gl = regionCode.trim().uppercase(Locale.ROOT).ifBlank { "IN" }
@@ -89,16 +151,19 @@ class YouTubeInnerTubeClient(
                         put("gl", gl)
                     }
                 }
-                put("browseId", browseId)
+                if (!browseId.isNullOrBlank()) put("browseId", browseId)
+                if (!continuation.isNullOrBlank()) put("continuation", continuation)
             }.toString()
 
             val reqBuilder = Request.Builder()
-                .url(BROWSE_URL)
+                .url(url)
                 .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
                 .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
                 .header("Accept", "application/json")
                 .header("Origin", ORIGIN)
                 .header("X-Origin", ORIGIN)
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
                 .header("X-Goog-AuthUser", "0")
                 .header("Cookie", cookieHeader)
 
@@ -108,17 +173,27 @@ class YouTubeInnerTubeClient(
 
             client.newCall(reqBuilder.build()).execute().use { res ->
                 val text = res.body?.string().orEmpty()
+                if (res.code == 401 || res.code == 403) {
+                    error("YouTube session expired (HTTP ${res.code}) — sign in again")
+                }
                 if (!res.isSuccessful) {
-                    error("YouTube sync failed (HTTP ${res.code}) for $browseId")
+                    error("YouTube sync failed (HTTP ${res.code})")
                 }
                 json.parseToJsonElement(text).jsonObject
             }
         }
     }
 
+    private fun ensureLoggedIn(root: JsonObject) {
+        if (isLoggedOutResponse(root)) {
+            error("YouTube session expired — please sign in again in YouTube Account")
+        }
+    }
+
     companion object {
         private const val ORIGIN = "https://www.youtube.com"
         private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"
         private const val WEB_CLIENT_VERSION = "2.20250301.00.00"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val json = Json { ignoreUnknownKeys = true }
@@ -131,12 +206,95 @@ class YouTubeInnerTubeClient(
             "videoWithContextRenderer",
         )
 
+        private val CHANNEL_RENDERER_KEYS = setOf(
+            "channelRenderer",
+            "gridChannelRenderer",
+        )
+
         private val PLAYLIST_RENDERER_KEYS = setOf(
             "playlistRenderer",
             "gridPlaylistRenderer",
         )
 
         private val BUILTIN_PLAYLIST_IDS = setOf("WL", "LL", "LM", "RDMM")
+
+        fun isLoggedOutResponse(root: JsonObject): Boolean {
+            val serviceParams = root["responseContext"]?.objOrNull()
+                ?.get("serviceTrackingParams") as? JsonArray ?: return false
+            return serviceParams.any { entry ->
+                val params = entry.objOrNull()?.get("params") as? JsonArray ?: return@any false
+                params.any { p ->
+                    val po = p.objOrNull() ?: return@any false
+                    po.str("key") == "logged_in" && po.str("value") == "0"
+                }
+            } || (root["responseContext"]?.objOrNull()?.get("mainAppWebResponseContext")
+                ?.objOrNull()?.get("loggedOut")?.jsonPrimitive?.booleanOrNull == true)
+        }
+
+        fun extractContinuationToken(root: JsonObject): String? {
+            var found: String? = null
+            fun walk(node: JsonElement) {
+                if (found != null) return
+                when (node) {
+                    is JsonObject -> {
+                        val contItem = node["continuationItemRenderer"]?.objOrNull()
+                        if (contItem != null) {
+                            val token = contItem["continuationEndpoint"]?.objOrNull()
+                                ?.get("continuationCommand")?.objOrNull()
+                                ?.str("token")
+                                ?.takeIf { it.isNotBlank() }
+                            if (token != null) {
+                                found = token
+                                return
+                            }
+                        }
+                        for ((_, v) in node) {
+                            if (found != null) return
+                            walk(v)
+                        }
+                    }
+                    is JsonArray -> for (child in node) {
+                        if (found != null) return
+                        walk(child)
+                    }
+                    else -> Unit
+                }
+            }
+            walk(root)
+            return found
+        }
+
+        fun parseAccountProfile(root: JsonObject): AccountProfile? {
+            var result: AccountProfile? = null
+            fun walk(node: JsonElement) {
+                if (result != null) return
+                when (node) {
+                    is JsonObject -> {
+                        val header = node["activeAccountHeaderRenderer"]?.objOrNull()
+                        if (header != null) {
+                            val name = extractText(header["accountName"]).trim()
+                            val handle = extractText(header["channelHandle"]).trim()
+                            val avatar = extractLargestThumbnail(header["accountPhoto"])
+                            if (name.isNotBlank()) {
+                                result = AccountProfile(name = name, handle = handle, avatarUrl = avatar)
+                                return
+                            }
+                        }
+                        for ((_, v) in node) {
+                            if (result != null) return
+                            walk(v)
+                        }
+                    }
+                    is JsonArray -> for (child in node) {
+                        if (result != null) return
+                        walk(child)
+                    }
+                    else -> Unit
+                }
+            }
+            walk(root)
+            return result
+        }
 
         fun parseVideos(root: JsonObject, maxItems: Int = 100): List<VideoItem> {
             val out = linkedMapOf<String, VideoItem>()
@@ -146,12 +304,18 @@ class YouTubeInnerTubeClient(
                     is JsonObject -> {
                         for ((k, v) in node) {
                             if (out.size >= maxItems) return
-                            if (k in VIDEO_RENDERER_KEYS && v is JsonObject) {
-                                parseVideoRenderer(v)?.let { item ->
-                                    out.putIfAbsent(item.id, item)
+                            when {
+                                k in VIDEO_RENDERER_KEYS && v is JsonObject -> {
+                                    parseVideoRenderer(v)?.let { item ->
+                                        out.putIfAbsent(item.id, item)
+                                    }
                                 }
-                            } else {
-                                walk(v)
+                                k == "lockupViewModel" && v is JsonObject -> {
+                                    parseLockupVideo(v)?.let { item ->
+                                        out.putIfAbsent(item.id, item)
+                                    }
+                                }
+                                else -> walk(v)
                             }
                         }
                     }
@@ -160,6 +324,34 @@ class YouTubeInnerTubeClient(
                             if (out.size >= maxItems) return
                             walk(child)
                         }
+                    }
+                    else -> Unit
+                }
+            }
+            walk(root)
+            return out.values.toList()
+        }
+
+        fun parseChannels(root: JsonObject, maxItems: Int = 200): List<SubscriptionEntity> {
+            val out = linkedMapOf<String, SubscriptionEntity>()
+            fun walk(node: JsonElement) {
+                if (out.size >= maxItems) return
+                when (node) {
+                    is JsonObject -> {
+                        for ((k, v) in node) {
+                            if (out.size >= maxItems) return
+                            if (k in CHANNEL_RENDERER_KEYS && v is JsonObject) {
+                                parseChannelRenderer(v)?.let { ch ->
+                                    out.putIfAbsent(ch.channelUrl, ch)
+                                }
+                            } else {
+                                walk(v)
+                            }
+                        }
+                    }
+                    is JsonArray -> for (child in node) {
+                        if (out.size >= maxItems) return
+                        walk(child)
                     }
                     else -> Unit
                 }
@@ -239,6 +431,54 @@ class YouTubeInnerTubeClient(
             )
         }
 
+        private fun parseLockupVideo(obj: JsonObject): VideoItem? {
+            val contentType = obj.str("contentType").orEmpty()
+            if (!contentType.contains("VIDEO", ignoreCase = true)) return null
+            val videoId = obj.str("contentId")?.trim()?.takeIf { it.length == 11 } ?: return null
+            val meta = obj["metadata"]?.objOrNull()?.get("lockupMetadataViewModel")?.objOrNull() ?: return null
+            val title = meta["title"]?.objOrNull()?.str("content")?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val rows = meta["metadata"]?.objOrNull()
+                ?.get("contentMetadataViewModel")?.objOrNull()
+                ?.get("metadataRows") as? JsonArray
+            val channel = rows?.firstOrNull()?.objOrNull()
+                ?.get("metadataParts")?.let { it as? JsonArray }
+                ?.firstOrNull()?.objOrNull()
+                ?.get("text")?.objOrNull()
+                ?.str("content").orEmpty()
+            val statsParts = rows?.getOrNull(1)?.objOrNull()
+                ?.get("metadataParts") as? JsonArray
+            val viewText = statsParts?.getOrNull(0)?.objOrNull()?.get("text")?.objOrNull()?.str("content").orEmpty()
+            val uploaded = statsParts?.getOrNull(1)?.objOrNull()?.get("text")?.objOrNull()?.str("content").orEmpty()
+            val thumb = extractLargestThumbnail(
+                obj["contentImage"]?.objOrNull()?.get("thumbnailViewModel")?.objOrNull()?.get("image"),
+            ) ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            val isLive = viewText.contains("watching", ignoreCase = true)
+            return VideoItem(
+                id = videoId,
+                url = "https://www.youtube.com/watch?v=$videoId",
+                title = title,
+                channelName = channel,
+                thumbnailUrl = thumb,
+                viewCount = if (isLive) -1L else parseViewCountText(viewText),
+                uploadedText = uploaded,
+                isLive = isLive,
+            )
+        }
+
+        private fun parseChannelRenderer(obj: JsonObject): SubscriptionEntity? {
+            val channelId = obj.str("channelId")?.trim()?.takeIf { it.startsWith("UC") } ?: return null
+            val name = extractText(obj["title"]).trim().ifBlank { return null }
+            val avatar = extractLargestThumbnail(obj["thumbnail"])
+            val subText = extractText(obj["subscriberCountText"]).ifBlank { extractText(obj["videoCountText"]) }
+            val subCount = parseSubscriberCountText(subText)
+            return SubscriptionEntity(
+                channelUrl = "https://www.youtube.com/channel/$channelId",
+                name = name,
+                avatarUrl = avatar,
+                subscriberCount = subCount,
+            )
+        }
+
         private fun parsePlaylistRenderer(obj: JsonObject): AccountPlaylistSummary? {
             val id = obj.str("playlistId")?.trim()?.takeIf { it.isNotBlank() } ?: return null
             val title = extractText(obj["title"]).ifBlank { return null }
@@ -280,13 +520,14 @@ class YouTubeInnerTubeClient(
         }
 
         private fun extractLargestThumbnail(elem: JsonElement?): String? {
-            val thumbs = (elem as? JsonObject)?.get("thumbnails") as? JsonArray ?: return null
+            val obj = elem as? JsonObject ?: return null
+            val thumbs = (obj["thumbnails"] ?: obj["sources"]) as? JsonArray ?: return null
             var bestUrl: String? = null
             var bestWidth = -1
             for (item in thumbs) {
-                val obj = item as? JsonObject ?: continue
-                val url = obj.str("url")?.takeIf { it.isNotBlank() } ?: continue
-                val width = obj.str("width")?.toIntOrNull() ?: 0
+                val thumbObj = item as? JsonObject ?: continue
+                val url = thumbObj.str("url")?.takeIf { it.isNotBlank() } ?: continue
+                val width = thumbObj.str("width")?.toIntOrNull() ?: 0
                 if (width >= bestWidth) {
                     bestWidth = width
                     bestUrl = if (url.startsWith("//")) "https:$url" else url
@@ -319,6 +560,24 @@ class YouTubeInnerTubeClient(
             val clean = raw.trim().uppercase(Locale.ROOT)
                 .replace("VIEWS", "")
                 .replace("VIEW", "")
+                .replace(",", "")
+                .trim()
+            if (clean.isEmpty()) return -1L
+            val mult = when {
+                clean.endsWith("B") -> 1_000_000_000.0
+                clean.endsWith("M") -> 1_000_000.0
+                clean.endsWith("K") -> 1_000.0
+                else -> 1.0
+            }
+            val numStr = clean.trimEnd('B', 'M', 'K').trim()
+            val value = numStr.toDoubleOrNull() ?: return -1L
+            return (value * mult).toLong().coerceAtLeast(0L)
+        }
+
+        fun parseSubscriberCountText(raw: String): Long {
+            val clean = raw.trim().uppercase(Locale.ROOT)
+                .replace("SUBSCRIBERS", "")
+                .replace("SUBSCRIBER", "")
                 .replace(",", "")
                 .trim()
             if (clean.isEmpty()) return -1L

@@ -453,6 +453,19 @@ class MediaRepository(
 
     // --- Non-destructive YouTube Account Sync merges ---
 
+    suspend fun syncSubscribedChannels(channels: List<SubscriptionEntity>): Int {
+        if (channels.isEmpty()) return 0
+        var added = 0
+        channels.forEach { ch ->
+            if (!subscriptionsSnapshot.contains(ch.channelUrl)) {
+                database.subscriptionDao().upsert(ch)
+                subscriptionsSnapshot.add(ch.channelUrl)
+                added++
+            }
+        }
+        return added
+    }
+
     suspend fun syncAccountHistory(items: List<VideoItem>): Int {
         if (items.isEmpty()) return 0
         val baseTime = System.currentTimeMillis()

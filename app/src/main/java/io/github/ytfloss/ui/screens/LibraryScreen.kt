@@ -47,6 +47,7 @@ import io.github.ytfloss.data.community.TasteProfileSummary
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.security.YouTubeAccountState
 import io.github.ytfloss.ui.components.FlowBrandTopBar
+import io.github.ytfloss.ui.viewmodel.AccountSyncState
 
 @Composable
 fun LibraryScreen(
@@ -62,6 +63,7 @@ fun LibraryScreen(
     tasteProfile: TasteProfileSummary = TasteProfileSummary(emptyList(), emptyList(), 0),
     crashReportsCount: Int = 0,
     accountState: YouTubeAccountState = YouTubeAccountState(),
+    accountSyncState: AccountSyncState = AccountSyncState(),
     onHistoryClick: () -> Unit,
     onPlaylistsClick: () -> Unit,
     onWatchLaterClick: () -> Unit,
@@ -71,6 +73,7 @@ fun LibraryScreen(
     onSavedShortsClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onAccountClick: () -> Unit = {},
+    onSyncAccountClick: () -> Unit = {},
     onCrashReportsClick: () -> Unit = {},
     onAboutClick: () -> Unit = {},
 ) {
@@ -233,16 +236,30 @@ fun LibraryScreen(
                 )
             }
             item(key = "row_account") {
+                val accountSubtitle = when {
+                    accountState.isSignedIn && accountSyncState.isSyncing -> "Syncing playlists, channels, history & recs…"
+                    accountState.isSignedIn && accountSyncState.accountName.isNotBlank() ->
+                        "${accountSyncState.accountName} • ${accountSyncState.lastSummary.ifBlank { "Tap to manage" }}"
+                    accountState.isSignedIn ->
+                        "Signed in (${accountState.methodLabel} • ${accountState.cookieCount} cookies)"
+                    else -> "Optional Google sign-in or cookies.txt"
+                }
                 LibraryRow(
                     icon = Icons.Outlined.AccountCircle,
                     title = "YouTube Account",
-                    subtitle = if (accountState.isSignedIn) {
-                        "Signed in (${accountState.methodLabel} • ${accountState.cookieCount} cookies)"
-                    } else {
-                        "Optional Google sign-in or cookies.txt"
-                    },
+                    subtitle = accountSubtitle,
                     onClick = onAccountClick,
                 )
+            }
+            if (accountState.isSignedIn && accountState.hasAuthCookies) {
+                item(key = "row_sync_account") {
+                    LibraryRow(
+                        icon = Icons.Outlined.AutoGraph,
+                        title = if (accountSyncState.isSyncing) "Syncing Account…" else "Sync YouTube Data Now",
+                        subtitle = accountSyncState.errorMessage ?: "Playlists, History, Watch Later, Liked, Channels & Recs",
+                        onClick = { if (!accountSyncState.isSyncing) onSyncAccountClick() },
+                    )
+                }
             }
             item(key = "row_settings") {
                 LibraryRow(

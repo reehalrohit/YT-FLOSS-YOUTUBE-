@@ -133,4 +133,123 @@ class V039AccountSyncTest {
         assertEquals(1_250_000L, YouTubeInnerTubeClient.parseViewCountText("1.25M views"))
         assertEquals(2_000_000_000L, YouTubeInnerTubeClient.parseViewCountText("2B"))
     }
+
+    @Test
+    fun `parseAccountProfile extracts name, handle, and avatar`() {
+        val payload = """
+            {
+              "actions": [{
+                "openPopupAction": {
+                  "popup": {
+                    "multiPageMenuRenderer": {
+                      "header": {
+                        "activeAccountHeaderRenderer": {
+                          "accountName": { "simpleText": "Rohit Reehal" },
+                          "channelHandle": { "simpleText": "@rohit" },
+                          "accountPhoto": { "thumbnails": [{ "url": "https://yt3.ggpht.com/avatar=s88", "width": 88 }, { "url": "https://yt3.ggpht.com/avatar=s176", "width": 176 }] }
+                        }
+                      }
+                    }
+                  }
+                }
+              }]
+            }
+        """.trimIndent()
+        val profile = YouTubeInnerTubeClient.parseAccountProfile(json.parseToJsonElement(payload).jsonObject)
+        assertEquals("Rohit Reehal", profile?.name)
+        assertEquals("@rohit", profile?.handle)
+        assertEquals("https://yt3.ggpht.com/avatar=s176", profile?.avatarUrl)
+    }
+
+    @Test
+    fun `parseChannels extracts channelRenderer and subscriber counts`() {
+        val payload = """
+            {
+              "contents": [
+                {
+                  "channelRenderer": {
+                    "channelId": "UCabcDEF1234",
+                    "title": { "simpleText": "Tech Channel" },
+                    "subscriberCountText": { "simpleText": "1.5M subscribers" },
+                    "thumbnail": { "thumbnails": [{ "url": "//yt3.ggpht.com/ch1.jpg", "width": 176 }] }
+                  }
+                },
+                {
+                  "gridChannelRenderer": {
+                    "channelId": "UCxyz9876",
+                    "title": { "runs": [{ "text": "Music Hub" }] },
+                    "subscriberCountText": { "simpleText": "42K subscribers" }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val channels = YouTubeInnerTubeClient.parseChannels(json.parseToJsonElement(payload).jsonObject)
+        assertEquals(2, channels.size)
+        assertEquals("https://www.youtube.com/channel/UCabcDEF1234", channels[0].channelUrl)
+        assertEquals("Tech Channel", channels[0].name)
+        assertEquals(1_500_000L, channels[0].subscriberCount)
+        assertEquals("https://yt3.ggpht.com/ch1.jpg", channels[0].avatarUrl)
+        assertEquals(42_000L, channels[1].subscriberCount)
+    }
+
+    @Test
+    fun `parseVideos handles modern lockupViewModel video cards`() {
+        val payload = """
+            {
+              "richItemRenderer": {
+                "content": {
+                  "lockupViewModel": {
+                    "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                    "contentId": "abc123DEF45",
+                    "metadata": {
+                      "lockupMetadataViewModel": {
+                        "title": { "content": "Modern Rec Video" },
+                        "metadata": {
+                          "contentMetadataViewModel": {
+                            "metadataRows": [
+                              { "metadataParts": [{ "text": { "content": "Creator Name" } }] },
+                              { "metadataParts": [{ "text": { "content": "250K views" } }, { "text": { "content": "1 day ago" } }] }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "contentImage": {
+                      "thumbnailViewModel": {
+                        "image": { "sources": [{ "url": "https://i.ytimg.com/vi/abc123DEF45/hq720.jpg", "width": 720 }] }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val items = YouTubeInnerTubeClient.parseVideos(json.parseToJsonElement(payload).jsonObject)
+        assertEquals(1, items.size)
+        assertEquals("abc123DEF45", items[0].id)
+        assertEquals("Modern Rec Video", items[0].title)
+        assertEquals("Creator Name", items[0].channelName)
+        assertEquals(250_000L, items[0].viewCount)
+        assertEquals("1 day ago", items[0].uploadedText)
+        assertEquals("https://i.ytimg.com/vi/abc123DEF45/hq720.jpg", items[0].thumbnailUrl)
+    }
+
+    @Test
+    fun `extractContinuationToken and isLoggedOutResponse detect pagination and expired sessions`() {
+        val contPayload = """
+            { "continuationItemRenderer": { "continuationEndpoint": { "continuationCommand": { "token": "CONT_TOKEN_123" } } } }
+        """.trimIndent()
+        assertEquals("CONT_TOKEN_123", YouTubeInnerTubeClient.extractContinuationToken(json.parseToJsonElement(contPayload).jsonObject))
+
+        val loggedOutPayload = """
+            { "responseContext": { "mainAppWebResponseContext": { "loggedOut": true } } }
+        """.trimIndent()
+        assertTrue(YouTubeInnerTubeClient.isLoggedOutResponse(json.parseToJsonElement(loggedOutPayload).jsonObject))
+
+        val loggedInPayload = """
+            { "responseContext": { "mainAppWebResponseContext": { "loggedOut": false } } }
+        """.trimIndent()
+        assertFalse(YouTubeInnerTubeClient.isLoggedOutResponse(json.parseToJsonElement(loggedInPayload).jsonObject))
+    }
 }

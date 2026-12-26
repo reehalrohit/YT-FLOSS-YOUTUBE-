@@ -341,7 +341,14 @@ fun AccountSignInScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (accountState.isSignedIn) "Signed In" else "Not Signed In",
+                                    text = when {
+                                        accountState.isSignedIn && accountSyncState.accountName.isNotBlank() -> {
+                                            val h = if (accountSyncState.accountHandle.isNotBlank()) " (${accountSyncState.accountHandle})" else ""
+                                            "${accountSyncState.accountName}$h"
+                                        }
+                                        accountState.isSignedIn -> "Signed In"
+                                        else -> "Not Signed In"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                             }
