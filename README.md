@@ -46,11 +46,28 @@ An open-source, privacy-respecting Android YouTube client inspired by the minima
 gradle testDebugUnitTest assembleDebug
 ```
 
+For a signed release build:
+
+```bash
+KEYSTORE_PATH=/path/to/yt-floss-release.jks \
+KEYSTORE_PASSWORD=... \
+KEY_ALIAS=ytfloss \
+KEY_PASSWORD=... \
+gradle assembleRelease
+```
+
 ABI-split APKs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`, and `universal`) are output to:
 
 ```text
-app/build/outputs/apk/debug/
+app/build/outputs/apk/release/
 ```
+
+## Releases & Verifying Authenticity
+
+Pushing a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or running the **Release Signed APKs** workflow manually publishes signed ABI-split and universal APKs along with `checksums.txt`.
+
+**Release Certificate SHA-256 Fingerprint:**
+`6E:02:D4:F3:DE:16:7F:64:6F:01:49:83:85:62:EC:83:0B:1B:06:DC:38:5C:38:8F:0A:9E:77:56:BC:22:8E:04`
 
 ## Project Structure
 
