@@ -18,6 +18,7 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.net.URI
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -136,6 +137,20 @@ class YouTubeCookieStore(private val context: Context) {
         if (header.isBlank()) return null
         return if (shouldAttachCookiesToUrl(url)) header else null
     }
+
+    fun getCookieValue(name: String): String? {
+        val snapshot = cachedCookies
+        return snapshot.firstOrNull {
+            it.name == name && it.domain.lowercase(Locale.ROOT).removePrefix(".").let { d ->
+                d == "youtube.com" || d.endsWith(".youtube.com")
+            }
+        }?.value ?: snapshot.firstOrNull { it.name == name }?.value
+    }
+
+    fun getSapisid(): String? =
+        getCookieValue("SAPISID")
+            ?: getCookieValue("__Secure-3PAPISID")
+            ?: getCookieValue("__Secure-1PAPISID")
 
     fun getRuntimeNetscapeFile(): File? {
         synchronized(lock) {
@@ -286,6 +301,22 @@ class YouTubeCookieStore(private val context: Context) {
 
         fun hasYouTubeAuthCookies(cookies: List<ParsedCookie>): Boolean =
             cookies.any { it.name in AUTH_COOKIE_NAMES && it.value.isNotBlank() }
+
+        /**
+         * Builds the standard YouTube Web InnerTube Authorization header:
+         * `SAPISIDHASH <unix_sec>_<sha1("<unix_sec> <sapisid> <origin>")>`
+         */
+        fun buildSapisidHashHeader(
+            sapisid: String,
+            origin: String = "https://www.youtube.com",
+            timestampSec: Long = System.currentTimeMillis() / 1000L,
+        ): String {
+            val clean = sapisid.trim()
+            val payload = "$timestampSec $clean $origin"
+            val digest = MessageDigest.getInstance("SHA-1").digest(payload.toByteArray(Charsets.UTF_8))
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            return "SAPISIDHASH ${timestampSec}_$hex"
+        }
 
         /**
          * Parses Netscape cookies.txt, Cookie-Editor/EditThisCookie JSON array,

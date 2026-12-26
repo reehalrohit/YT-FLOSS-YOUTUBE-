@@ -388,6 +388,7 @@ private fun YtFlossAppRoot(
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val crashReports by viewModel.crashReports.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
+    val accountSyncState by viewModel.accountSyncState.collectAsState()
     val localTracks by viewModel.localTracks.collectAsState()
     val isLoadingLocalMusic by viewModel.isLoadingLocalMusic.collectAsState()
     val eqState by viewModel.eqState.collectAsState()
@@ -586,6 +587,7 @@ private fun YtFlossAppRoot(
                         updateDownloadProgress = updateDownloadProgress,
                         crashReportsCount = crashReports.size,
                         accountState = accountState,
+                        accountSyncState = accountSyncState,
                         lastFmPendingCount = lastFmPendingCount,
                         streamCacheUsedBytes = streamCacheUsedBytes,
                         onBack = { subRoute = SubRoute.None },
@@ -636,6 +638,8 @@ private fun YtFlossAppRoot(
                         onDeArrowChanged = viewModel::setDeArrowEnabled,
                         onPauseWatchHistoryChanged = viewModel::setPauseWatchHistory,
                         onPauseSearchHistoryChanged = viewModel::setPauseSearchHistory,
+                        onAccountSyncEnabledChanged = viewModel::setAccountSyncEnabled,
+                        onSyncAccountNow = { viewModel.syncYouTubeAccountData(silent = false) },
                         onSecureScreenChanged = viewModel::setSecureScreenEnabled,
                         onBlockedKeywordsSaved = viewModel::setBlockedKeywords,
                         onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
@@ -665,6 +669,10 @@ private fun YtFlossAppRoot(
 
                     SubRoute.Account -> AccountSignInScreen(
                         accountState = accountState,
+                        accountSyncState = accountSyncState,
+                        accountSyncEnabled = settings.accountSyncEnabled,
+                        onAccountSyncEnabledChanged = viewModel::setAccountSyncEnabled,
+                        onSyncNow = { viewModel.syncYouTubeAccountData(silent = false) },
                         onBack = { subRoute = SubRoute.None },
                         onSaveCookiesRaw = viewModel::saveAccountCookiesFromRaw,
                         onSignOut = viewModel::signOutAccount,

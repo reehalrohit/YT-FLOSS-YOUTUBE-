@@ -151,6 +151,13 @@ data class ChannelState(
     val errorMessage: String? = null,
 )
 
+data class AccountSyncState(
+    val isSyncing: Boolean = false,
+    val lastSyncedAtMs: Long = 0L,
+    val lastSummary: String = "",
+    val errorMessage: String? = null,
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as YtFlossApplication
     private val repo = app.mediaRepository
@@ -159,6 +166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val lrclibClient = app.lrclibClient
     private val lastFmClient = app.lastFmClient
     private val audioEffectsManager = app.audioEffectsManager
+    private val innerTubeClient = app.innerTubeClient
     private val updateChecker = app.updateChecker
 
     private var lastSkippedSegmentUuid: String? = null
@@ -305,6 +313,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val crashReports: StateFlow<List<CrashReportEntry>> = _crashReports.asStateFlow()
 
     val accountState: StateFlow<YouTubeAccountState> = app.cookieStore.accountState
+
+    private val _accountSyncState = MutableStateFlow(AccountSyncState())
+    val accountSyncState: StateFlow<AccountSyncState> = _accountSyncState.asStateFlow()
 
     private val _localTracks = MutableStateFlow<List<VideoItem>>(emptyList())
     val localTracks: StateFlow<List<VideoItem>> = _localTracks.asStateFlow()
@@ -667,6 +678,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadHomeFeed("All")
 
         viewModelScope.launch {
+            delay(2800L)
+            if (accountState.value.isSignedIn && accountState.value.hasAuthCookies && settings.value.accountSyncEnabled) {
+                syncYouTubeAccountData(silent = true)
+            }
+        }
+
+        viewModelScope.launch {
             delay(3500L)
             if (settings.value.autoCheckUpdates) {
                 checkForUpdates(silent = true)
@@ -710,6 +728,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadHomeFeed(category: String = _homeState.value.selectedCategory) {
         viewModelScope.launch {
             _homeState.update { it.copy(selectedCategory = category, isLoading = true, errorMessage = null) }
+            val useAccountRecs = accountState.value.isSignedIn &&
+                accountState.value.hasAuthCookies &&
+                settings.value.accountSyncEnabled &&
+                (category == "All" || category == "For You")
+
+            if (useAccountRecs) {
+                val recs = innerTubeClient.fetchHomeRecommendations(settings.value.contentCountry).getOrNull()
+                if (!recs.isNullOrEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, recs) }
+                    _homeState.update { it.copy(items = recs, isLoading = false, errorMessage = null) }
+                    enrichDeArrowForFeed(recs.take(12))
+                    return@launch
+                }
+            }
+
             val queryCat = if (category == "For You") "All" else category
             val result = repo.getHomeFeed(queryCat)
             result.onSuccess { rawList ->
@@ -798,19 +831,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSubscriptionsFeed() {
         viewModelScope.launch {
+            val useAccountSubs = accountState.value.isSignedIn &&
+                accountState.value.hasAuthCookies &&
+                settings.value.accountSyncEnabled
             val subs = subscriptions.value
-            if (subs.isEmpty()) {
+            if (!useAccountSubs && subs.isEmpty()) {
                 _subsFeed.value = emptyList()
                 return@launch
             }
             _subsLoading.value = true
-            val aggregated = coroutineScope {
-                subs.take(12).map { sub ->
-                    async {
-                        repo.getChannel(sub.channelUrl).getOrNull()?.videos?.take(5).orEmpty()
-                    }
-                }.awaitAll().flatten()
+            val accountFeed = if (useAccountSubs) {
+                innerTubeClient.fetchSubscriptionsFeed(settings.value.contentCountry).getOrDefault(emptyList())
+            } else {
+                emptyList()
             }
+            val localFeed = if (subs.isNotEmpty()) {
+                coroutineScope {
+                    subs.take(12).map { sub ->
+                        async {
+                            repo.getChannel(sub.channelUrl).getOrNull()?.videos?.take(5).orEmpty()
+                        }
+                    }.awaitAll().flatten()
+                }
+            } else {
+                emptyList()
+            }
+            val aggregated = (accountFeed + localFeed).distinctBy { it.id }
             _subsFeed.value = aggregated
             _subsLoading.value = false
             enrichDeArrowForFeed(aggregated.take(10))
@@ -1866,10 +1912,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onSuccess = { state ->
                 repo.clearStreamCache()
                 HomeFeedCache.clear(app)
-                _toastMessage.value = if (state.hasAuthCookies) {
-                    "Signed in (${state.cookieCount} encrypted cookies)"
+                if (state.hasAuthCookies) {
+                    _toastMessage.value = "Signed in — syncing YouTube data…"
+                    if (settings.value.accountSyncEnabled) {
+                        syncYouTubeAccountData(silent = false)
+                    } else {
+                        loadHomeFeed(_homeState.value.selectedCategory)
+                    }
                 } else {
-                    "Saved ${state.cookieCount} cookies (no auth session cookie found)"
+                    _toastMessage.value = "Saved ${state.cookieCount} cookies (no auth session cookie found)"
                 }
                 true
             },
@@ -1878,6 +1929,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 false
             },
         )
+    }
+
+    fun syncYouTubeAccountData(silent: Boolean = false) {
+        if (_accountSyncState.value.isSyncing) return
+        if (!accountState.value.isSignedIn || !accountState.value.hasAuthCookies) {
+            if (!silent) _toastMessage.value = "Sign in with authenticated YouTube cookies first"
+            return
+        }
+        viewModelScope.launch {
+            _accountSyncState.update { it.copy(isSyncing = true, errorMessage = null) }
+            val region = settings.value.contentCountry
+            var recsCount = 0
+            var histAdded = 0
+            var wlAdded = 0
+            var likedAdded = 0
+            var playlistsSynced = 0
+            var firstError: String? = null
+
+            // 1. Personalized Home recommendations
+            innerTubeClient.fetchHomeRecommendations(region)
+                .onSuccess { recs ->
+                    if (recs.isNotEmpty()) {
+                        recsCount = recs.size
+                        withContext(Dispatchers.IO) { HomeFeedCache.save(app, recs) }
+                        if (_homeState.value.selectedCategory == "All" || _homeState.value.selectedCategory == "For You") {
+                            _homeState.update { it.copy(items = recs, isLoading = false, errorMessage = null) }
+                        }
+                    }
+                }
+                .onFailure { firstError = firstError ?: it.message }
+
+            // 2. Watch History (respect local Incognito / pauseWatchHistory setting)
+            if (!settings.value.pauseWatchHistory) {
+                innerTubeClient.fetchWatchHistory(region)
+                    .onSuccess { hist ->
+                        histAdded = repo.syncAccountHistory(hist)
+                    }
+                    .onFailure { firstError = firstError ?: it.message }
+            }
+
+            // 3. Watch Later (WL) & Liked Videos (LL)
+            innerTubeClient.fetchPlaylistVideos("WL", region)
+                .onSuccess { wl -> wlAdded = repo.syncSavedBucket(MediaRepository.BUCKET_WATCH_LATER, wl) }
+            innerTubeClient.fetchPlaylistVideos("LL", region)
+                .onSuccess { ll -> likedAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_VIDEO, ll) }
+
+            // 4. Custom user Playlists (cap at 20 to stay polite with rate limits)
+            innerTubeClient.fetchAccountPlaylists(region)
+                .onSuccess { summaries ->
+                    for (pl in summaries.take(20)) {
+                        val videos = innerTubeClient.fetchPlaylistVideos(pl.playlistId, region).getOrNull().orEmpty()
+                        if (videos.isNotEmpty()) {
+                            repo.syncAccountPlaylist(pl.title, videos)
+                            playlistsSynced++
+                        }
+                    }
+                }
+                .onFailure { firstError = firstError ?: it.message }
+
+            // 5. Refresh account subscriptions feed
+            innerTubeClient.fetchSubscriptionsFeed(region)
+                .onSuccess { subFeed ->
+                    if (subFeed.isNotEmpty()) {
+                        _subsFeed.value = (subFeed + _subsFeed.value).distinctBy { it.id }
+                    }
+                }
+
+            val summaryParts = buildList {
+                if (recsCount > 0) add("$recsCount recs")
+                if (playlistsSynced > 0) add("$playlistsSynced playlists")
+                if (histAdded > 0) add("+$histAdded history")
+                if (wlAdded > 0) add("+$wlAdded Watch Later")
+                if (likedAdded > 0) add("+$likedAdded liked")
+            }
+            val summary = if (summaryParts.isNotEmpty()) {
+                summaryParts.joinToString(" · ")
+            } else if (firstError == null) {
+                "Already up to date"
+            } else {
+                ""
+            }
+            val fatalError = if (recsCount == 0 && playlistsSynced == 0 && histAdded == 0 && wlAdded == 0 && likedAdded == 0) {
+                firstError
+            } else {
+                null
+            }
+            _accountSyncState.value = AccountSyncState(
+                isSyncing = false,
+                lastSyncedAtMs = if (fatalError == null) System.currentTimeMillis() else _accountSyncState.value.lastSyncedAtMs,
+                lastSummary = summary,
+                errorMessage = fatalError,
+            )
+            if (!silent) {
+                _toastMessage.value = when {
+                    fatalError != null -> "Sync failed: $fatalError"
+                    summaryParts.isNotEmpty() -> "Synced: $summary"
+                    else -> "YouTube data already up to date"
+                }
+            }
+        }
     }
 
     fun signOutAccount() {
@@ -1890,9 +2041,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             WebStorage.getInstance().deleteAllData()
         }
+        _accountSyncState.value = AccountSyncState()
         repo.clearStreamCache()
         HomeFeedCache.clear(app)
+        loadHomeFeed(_homeState.value.selectedCategory)
         _toastMessage.value = "Signed out & cookies wiped"
+    }
+
+    fun setAccountSyncEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setAccountSyncEnabled(enabled)
+        if (enabled && accountState.value.isSignedIn && accountState.value.hasAuthCookies) {
+            syncYouTubeAccountData(silent = false)
+        }
     }
 
     // --- Sleep Timer & Loop ---

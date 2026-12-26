@@ -35,8 +35,10 @@ import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -64,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.ytfloss.security.YouTubeAccountState
 import io.github.ytfloss.security.YouTubeCookieStore
+import io.github.ytfloss.ui.viewmodel.AccountSyncState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -145,6 +149,10 @@ private fun extractWebViewNetscapeCookies(): String {
 @Composable
 fun AccountSignInScreen(
     accountState: YouTubeAccountState,
+    accountSyncState: AccountSyncState = AccountSyncState(),
+    accountSyncEnabled: Boolean = true,
+    onAccountSyncEnabledChanged: (Boolean) -> Unit = {},
+    onSyncNow: () -> Unit = {},
     onBack: () -> Unit,
     onSaveCookiesRaw: (raw: String, methodLabel: String) -> Boolean,
     onSignOut: () -> Unit,
@@ -355,6 +363,60 @@ fun AccountSignInScreen(
                                     color = if (accountState.hasAuthCookies) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 )
                                 Spacer(Modifier.height(10.dp))
+                                if (accountState.hasAuthCookies) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Sync recommendations, history & playlists",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Switch(
+                                            checked = accountSyncEnabled,
+                                            onCheckedChange = onAccountSyncEnabledChanged,
+                                        )
+                                    }
+                                    if (accountSyncState.lastSummary.isNotBlank() || accountSyncState.lastSyncedAtMs > 0L) {
+                                        val syncTime = if (accountSyncState.lastSyncedAtMs > 0L) {
+                                            " (${dateFmt.format(Date(accountSyncState.lastSyncedAtMs))})"
+                                        } else ""
+                                        Text(
+                                            text = "Last sync: ${accountSyncState.lastSummary.ifBlank { "Done" }}$syncTime",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (!accountSyncState.errorMessage.isNullOrBlank()) {
+                                        Text(
+                                            text = accountSyncState.errorMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Button(
+                                        onClick = onSyncNow,
+                                        enabled = !accountSyncState.isSyncing,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        if (accountSyncState.isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Syncing YouTube Data…")
+                                        } else {
+                                            Icon(Icons.Outlined.Sync, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Sync Playlists, History & Recs")
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
                                 OutlinedButton(
                                     onClick = onSignOut,
                                     modifier = Modifier.fillMaxWidth(),

@@ -12,6 +12,7 @@ import io.github.ytfloss.data.community.CommunityApis
 import io.github.ytfloss.data.community.LastFmClient
 import io.github.ytfloss.data.community.LrclibClient
 import io.github.ytfloss.data.community.UpdateChecker
+import io.github.ytfloss.data.community.YouTubeInnerTubeClient
 import io.github.ytfloss.data.db.AppDatabase
 import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.data.extractor.NewPipeEngine
@@ -41,6 +42,8 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var cookieStore: YouTubeCookieStore
         private set
+    lateinit var innerTubeClient: YouTubeInnerTubeClient
+        private set
     lateinit var newPipeEngine: NewPipeEngine
         private set
     lateinit var ytDlpEngine: YtDlpEngine
@@ -67,6 +70,7 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
         cookieStore = YouTubeCookieStore(this)
+        innerTubeClient = YouTubeInnerTubeClient(cookieStore)
         OkHttpNewPipeDownloader.cookieHeaderProvider = { url -> cookieStore.cookieHeaderForUrl(url) }
         newPipeEngine = NewPipeEngine()
         ytDlpEngine = YtDlpEngine(

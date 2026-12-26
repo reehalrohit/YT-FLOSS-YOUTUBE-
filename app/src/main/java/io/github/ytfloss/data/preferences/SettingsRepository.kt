@@ -66,6 +66,7 @@ data class UserSettings(
     // Privacy, Filters & Updates
     val pauseWatchHistory: Boolean = false,
     val pauseSearchHistory: Boolean = false,
+    val accountSyncEnabled: Boolean = true,
     val secureScreenEnabled: Boolean = false,
     val blockedKeywords: String = "",
     val autoCheckUpdates: Boolean = true,
@@ -138,6 +139,7 @@ class SettingsRepository(private val context: Context) {
 
         val PAUSE_WATCH_HISTORY = booleanPreferencesKey("pause_watch_history")
         val PAUSE_SEARCH_HISTORY = booleanPreferencesKey("pause_search_history")
+        val ACCOUNT_SYNC_ENABLED = booleanPreferencesKey("account_sync_enabled")
         val SECURE_SCREEN = booleanPreferencesKey("secure_screen_enabled")
         val BLOCKED_KEYWORDS = stringPreferencesKey("blocked_keywords")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
@@ -205,6 +207,7 @@ class SettingsRepository(private val context: Context) {
 
             pauseWatchHistory = p[Keys.PAUSE_WATCH_HISTORY] ?: false,
             pauseSearchHistory = p[Keys.PAUSE_SEARCH_HISTORY] ?: false,
+            accountSyncEnabled = p[Keys.ACCOUNT_SYNC_ENABLED] ?: true,
             secureScreenEnabled = p[Keys.SECURE_SCREEN] ?: false,
             blockedKeywords = p[Keys.BLOCKED_KEYWORDS].orEmpty(),
             autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: true,
@@ -272,6 +275,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setPauseWatchHistory(enabled: Boolean) { context.dataStore.edit { it[Keys.PAUSE_WATCH_HISTORY] = enabled } }
     suspend fun setPauseSearchHistory(enabled: Boolean) { context.dataStore.edit { it[Keys.PAUSE_SEARCH_HISTORY] = enabled } }
+    suspend fun setAccountSyncEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.ACCOUNT_SYNC_ENABLED] = enabled } }
     suspend fun setSecureScreenEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.SECURE_SCREEN] = enabled } }
     suspend fun setBlockedKeywords(raw: String) { context.dataStore.edit { it[Keys.BLOCKED_KEYWORDS] = raw } }
     suspend fun setAutoCheckUpdates(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled } }

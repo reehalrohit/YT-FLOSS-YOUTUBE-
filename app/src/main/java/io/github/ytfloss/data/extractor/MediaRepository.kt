@@ -451,6 +451,98 @@ class MediaRepository(
         database.playlistDao().removeItem(playlistId, videoId)
     }
 
+    // --- Non-destructive YouTube Account Sync merges ---
+
+    suspend fun syncAccountHistory(items: List<VideoItem>): Int {
+        if (items.isEmpty()) return 0
+        val baseTime = System.currentTimeMillis()
+        var merged = 0
+        items.forEachIndexed { idx, video ->
+            val existing = database.watchHistoryDao().getById(video.id)
+            if (existing == null) {
+                database.watchHistoryDao().upsert(
+                    WatchHistoryEntity(
+                        videoId = video.id,
+                        url = video.url,
+                        title = video.title,
+                        channelName = video.channelName,
+                        channelUrl = video.channelUrl,
+                        channelAvatarUrl = video.channelAvatarUrl,
+                        thumbnailUrl = video.thumbnailUrl,
+                        durationSeconds = video.durationSeconds,
+                        viewCount = video.viewCount,
+                        uploadedText = video.uploadedText,
+                        positionMs = 0L,
+                        isMusic = video.isMusic,
+                        watchedAt = baseTime - idx * 1000L,
+                    ),
+                )
+                merged++
+            }
+        }
+        return merged
+    }
+
+    suspend fun syncSavedBucket(bucket: String, items: List<VideoItem>): Int {
+        if (items.isEmpty()) return 0
+        var added = 0
+        items.forEach { video ->
+            if (database.savedVideoDao().find(video.id, bucket) == null) {
+                database.savedVideoDao().insert(
+                    SavedVideoEntity(
+                        videoId = video.id,
+                        bucket = bucket,
+                        url = video.url,
+                        title = video.title,
+                        channelName = video.channelName,
+                        channelUrl = video.channelUrl,
+                        channelAvatarUrl = video.channelAvatarUrl,
+                        thumbnailUrl = video.thumbnailUrl,
+                        durationSeconds = video.durationSeconds,
+                        viewCount = video.viewCount,
+                        uploadedText = video.uploadedText,
+                    ),
+                )
+                added++
+            }
+        }
+        return added
+    }
+
+    suspend fun syncAccountPlaylist(name: String, items: List<VideoItem>): Int {
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || items.isEmpty()) return 0
+        val existingPlaylist = database.playlistDao().getPlaylistsSnapshot()
+            .firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+        val playlistId = existingPlaylist?.id
+            ?: database.playlistDao().createPlaylist(
+                PlaylistEntity(name = cleanName, description = "Synced from YouTube"),
+            )
+        val existingIds = database.playlistDao().getItemsSnapshot(playlistId)
+            .map { it.videoId }
+            .toHashSet()
+        var added = 0
+        items.forEach { video ->
+            if (existingIds.add(video.id)) {
+                database.playlistDao().addItem(
+                    PlaylistItemEntity(
+                        playlistId = playlistId,
+                        videoId = video.id,
+                        url = video.url,
+                        title = video.title,
+                        channelName = video.channelName,
+                        channelUrl = video.channelUrl,
+                        thumbnailUrl = video.thumbnailUrl,
+                        durationSeconds = video.durationSeconds,
+                        viewCount = video.viewCount,
+                    ),
+                )
+                added++
+            }
+        }
+        return added
+    }
+
     // --- Full local backup export/import ---
 
     suspend fun exportFullBackupJson(): String {

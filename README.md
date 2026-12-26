@@ -92,7 +92,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 
 ### Security, Privacy & Diagnostics
 - **No Google account required, no ads, no analytics, no telemetry.**
-- **Optional YouTube / Google Account sign-in:** sign in via an isolated HTTPS-only in-app WebView or import/paste `cookies.txt` (Netscape), JSON (Cookie-Editor), or raw `Cookie:` header. Cookies are encrypted on-device with **Android Keystore (AES-256-GCM)** inside `noBackupFilesDir`, excluded from backups & crash logs, and sent strictly over HTTPS to YouTube / `yt-dlp`.
+- **Optional YouTube / Google Account sign-in & sync:** sign in via an isolated HTTPS-only in-app WebView or import/paste `cookies.txt` (Netscape), JSON (Cookie-Editor), or raw `Cookie:` header. When signed in, YT Floss automatically syncs **personalized Home recommendations**, **Watch History** *(respecting Incognito/Pause History)*, **Watch Later**, **Liked Videos**, **saved Playlists**, and **Subscriptions feed** via YouTube's HTTPS InnerTube API with `SAPISIDHASH` auth (non-destructive merge, toggleable + manual **Sync Now**). Cookies are encrypted on-device with **Android Keystore (AES-256-GCM)** inside `noBackupFilesDir`, excluded from backups & crash logs, and never logged.
 - **HTTPS enforced** globally via `network_security_config.xml` and URL sanitization (loopback `localhost` preserved for local SponsorBlock).
 - **Release APK signing verification** hard-blocks tampered or re-signed unofficial APKs.
 - **Optional `FLAG_SECURE` toggle** in Settings to block screenshots and hide the app preview in Recents.

@@ -64,6 +64,7 @@ import io.github.ytfloss.data.preferences.UserSettings
 import io.github.ytfloss.security.YouTubeAccountState
 import io.github.ytfloss.ui.components.FlowFilterChipRow
 import io.github.ytfloss.ui.theme.colorSchemeFor
+import io.github.ytfloss.ui.viewmodel.AccountSyncState
 
 @Composable
 fun SettingsScreen(
@@ -76,6 +77,7 @@ fun SettingsScreen(
     updateDownloadProgress: Float? = null,
     crashReportsCount: Int = 0,
     accountState: YouTubeAccountState = YouTubeAccountState(),
+    accountSyncState: AccountSyncState = AccountSyncState(),
     lastFmPendingCount: Int = 0,
     streamCacheUsedBytes: Long = 0L,
     onBack: () -> Unit,
@@ -126,6 +128,8 @@ fun SettingsScreen(
     onDeArrowChanged: (Boolean) -> Unit,
     onPauseWatchHistoryChanged: (Boolean) -> Unit = {},
     onPauseSearchHistoryChanged: (Boolean) -> Unit = {},
+    onAccountSyncEnabledChanged: (Boolean) -> Unit = {},
+    onSyncAccountNow: () -> Unit = {},
     onSecureScreenChanged: (Boolean) -> Unit = {},
     onBlockedKeywordsSaved: (String) -> Unit = {},
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
@@ -551,6 +555,25 @@ fun SettingsScreen(
                             OutlinedButton(onClick = onSignOutAccount, modifier = Modifier.weight(1f)) {
                                 Text("Sign Out", maxLines = 1)
                             }
+                        }
+                    }
+                    if (accountState.isSignedIn && accountState.hasAuthCookies) {
+                        Spacer(Modifier.height(6.dp))
+                        ToggleRow("Sync recs, history & playlists", settings.accountSyncEnabled, onAccountSyncEnabledChanged)
+                        if (accountSyncState.lastSummary.isNotBlank()) {
+                            Text(
+                                text = "Last sync: ${accountSyncState.lastSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = onSyncAccountNow,
+                            enabled = !accountSyncState.isSyncing,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (accountSyncState.isSyncing) "Syncing YouTube data…" else "Sync YouTube Data Now")
                         }
                     }
                     Spacer(Modifier.height(10.dp))
