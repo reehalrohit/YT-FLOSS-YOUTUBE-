@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.ytfloss.data.community.DeArrowOverride
 import io.github.ytfloss.data.model.VideoItem
+import io.github.ytfloss.ui.components.CompactVideoRow
 import io.github.ytfloss.ui.components.ContinueWatchingCard
 import io.github.ytfloss.ui.components.EmptyStatePanel
 import io.github.ytfloss.ui.components.FlowBrandTopBar
@@ -59,6 +60,8 @@ fun HomeScreen(
     videos: List<VideoItem>,
     continueWatching: List<Pair<VideoItem, Long>>,
     deArrowOverrides: Map<String, DeArrowOverride> = emptyMap(),
+    showContinueWatching: Boolean = true,
+    compactFeedCards: Boolean = false,
     selectedCategory: String,
     isLoading: Boolean,
     errorMessage: String?,
@@ -114,7 +117,7 @@ fun HomeScreen(
                 videos.isEmpty() -> {
                     EmptyStatePanel(
                         title = "No videos yet",
-                        subtitle = "Pull down to refresh or search for something new.",
+                        subtitle = "Pull down to refresh or adjust your feed filters in Settings.",
                         action = {
                             Button(onClick = onRefresh) {
                                 Text("Refresh")
@@ -135,19 +138,27 @@ fun HomeScreen(
                                 firstRaw.copy(title = ov.title ?: firstRaw.title, thumbnailUrl = ov.thumbnailUrl ?: firstRaw.thumbnailUrl)
                             } else firstRaw
                             item(key = "hero_${firstVideo.id}") {
-                                VideoFeedCard(
-                                    video = firstVideo,
-                                    onClick = { onVideoClick(firstVideo) },
-                                    onChannelClick = if (firstVideo.channelUrl.isNotBlank()) {
-                                        { onChannelClick(firstVideo.channelUrl) }
-                                    } else null,
-                                    onWatchLaterClick = { onWatchLaterClick(firstVideo) },
-                                    onDownloadClick = { onDownloadClick(firstVideo) },
-                                )
+                                if (compactFeedCards) {
+                                    CompactVideoRow(
+                                        video = firstVideo,
+                                        onClick = { onVideoClick(firstVideo) },
+                                        onDownloadClick = { onDownloadClick(firstVideo) },
+                                    )
+                                } else {
+                                    VideoFeedCard(
+                                        video = firstVideo,
+                                        onClick = { onVideoClick(firstVideo) },
+                                        onChannelClick = if (firstVideo.channelUrl.isNotBlank()) {
+                                            { onChannelClick(firstVideo.channelUrl) }
+                                        } else null,
+                                        onWatchLaterClick = { onWatchLaterClick(firstVideo) },
+                                        onDownloadClick = { onDownloadClick(firstVideo) },
+                                    )
+                                }
                             }
                         }
 
-                        if (continueWatching.isNotEmpty()) {
+                        if (showContinueWatching && continueWatching.isNotEmpty()) {
                             item(key = "continue_watching_shelf") {
                                 Column(
                                     modifier = Modifier
@@ -211,15 +222,23 @@ fun HomeScreen(
                             val video = if (ov != null) {
                                 raw.copy(title = ov.title ?: raw.title, thumbnailUrl = ov.thumbnailUrl ?: raw.thumbnailUrl)
                             } else raw
-                            VideoFeedCard(
-                                video = video,
-                                onClick = { onVideoClick(video) },
-                                onChannelClick = if (video.channelUrl.isNotBlank()) {
-                                    { onChannelClick(video.channelUrl) }
-                                } else null,
-                                onWatchLaterClick = { onWatchLaterClick(video) },
-                                onDownloadClick = { onDownloadClick(video) },
-                            )
+                            if (compactFeedCards) {
+                                CompactVideoRow(
+                                    video = video,
+                                    onClick = { onVideoClick(video) },
+                                    onDownloadClick = { onDownloadClick(video) },
+                                )
+                            } else {
+                                VideoFeedCard(
+                                    video = video,
+                                    onClick = { onVideoClick(video) },
+                                    onChannelClick = if (video.channelUrl.isNotBlank()) {
+                                        { onChannelClick(video.channelUrl) }
+                                    } else null,
+                                    onWatchLaterClick = { onWatchLaterClick(video) },
+                                    onDownloadClick = { onDownloadClick(video) },
+                                )
+                            }
                         }
                     }
                 }

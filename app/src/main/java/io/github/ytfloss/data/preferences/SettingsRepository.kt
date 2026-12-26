@@ -3,6 +3,7 @@ package io.github.ytfloss.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -16,25 +17,56 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore by preferencesDataStore(name = "yt_floss_settings")
 
 data class UserSettings(
+    // Engines & Quality
     val streamEngine: StreamEngine = StreamEngine.AUTO,
     val downloadEngine: DownloadEngine = DownloadEngine.YTDLP,
     val preferredQualityHeight: Int = 720,
+    val mobileQualityHeight: Int = 480,
     val defaultDownloadQuality: String = "1080p",
+    val wifiOnlyDownloads: Boolean = false,
     val embedSubtitles: Boolean = true,
+    val downloadEmbedThumbnail: Boolean = true,
+    val downloadIncludeChannel: Boolean = false,
+    val ytDlpCustomArgs: String = "",
+    // Playback & Gestures
     val backgroundPlayback: Boolean = true,
     val autoPlayNext: Boolean = true,
+    val autoResumeEnabled: Boolean = true,
+    val skipSilenceEnabled: Boolean = false,
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val seekStepSeconds: Int = 10,
+    val enableDoubleTapSeek: Boolean = true,
+    val enableSwipeGestures: Boolean = true,
+    // Interface & Feed Visibility
+    val theme: ThemeOption = ThemeOption.OLED_BLACK,
+    val defaultStartTab: String = "home",
+    val contentCountry: String = "IN",
+    val hideShortsTab: Boolean = false,
+    val hideMusicTab: Boolean = false,
+    val filterShortsFromFeeds: Boolean = false,
+    val showContinueWatching: Boolean = true,
+    val compactFeedCards: Boolean = false,
+    val hideComments: Boolean = false,
+    val hideRelatedVideos: Boolean = false,
+    // Community Enhancements
     val sponsorBlockEnabled: Boolean = true,
+    val sponsorBlockBaseUrl: String = "https://sponsor.ajay.app",
     val sponsorActionMode: SponsorAction = SponsorAction.AUTO_SKIP,
     val sponsorIntroAction: SponsorAction = SponsorAction.MANUAL_PROMPT,
+    val sponsorFillerAction: SponsorAction = SponsorAction.OFF,
     val rydEnabled: Boolean = true,
     val deArrowEnabled: Boolean = false,
+    // Privacy, Filters & Updates
+    val pauseWatchHistory: Boolean = false,
+    val pauseSearchHistory: Boolean = false,
+    val blockedKeywords: String = "",
     val autoCheckUpdates: Boolean = true,
-    val theme: ThemeOption = ThemeOption.OLED_BLACK,
 ) {
     fun actionForCategory(category: String): SponsorAction {
         if (!sponsorBlockEnabled) return SponsorAction.OFF
         return when (category) {
             "intro", "outro", "preview", "interaction" -> sponsorIntroAction
+            "filler", "music_offtopic" -> sponsorFillerAction
             else -> sponsorActionMode
         }
     }
@@ -45,101 +77,140 @@ class SettingsRepository(private val context: Context) {
         val STREAM_ENGINE = stringPreferencesKey("stream_engine")
         val DOWNLOAD_ENGINE = stringPreferencesKey("download_engine")
         val PREFERRED_QUALITY = intPreferencesKey("preferred_quality_height")
+        val MOBILE_QUALITY = intPreferencesKey("mobile_quality_height")
         val DOWNLOAD_QUALITY = stringPreferencesKey("default_download_quality")
+        val WIFI_ONLY_DL = booleanPreferencesKey("wifi_only_downloads")
         val EMBED_SUBS = booleanPreferencesKey("embed_subtitles")
+        val DL_EMBED_THUMB = booleanPreferencesKey("download_embed_thumbnail")
+        val DL_INCLUDE_CHANNEL = booleanPreferencesKey("download_include_channel")
+        val YTDLP_CUSTOM_ARGS = stringPreferencesKey("ytdlp_custom_args")
+
         val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
+        val AUTO_RESUME = booleanPreferencesKey("auto_resume_enabled")
+        val SKIP_SILENCE = booleanPreferencesKey("skip_silence_enabled")
+        val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
+        val SEEK_STEP = intPreferencesKey("seek_step_seconds")
+        val DOUBLE_TAP_SEEK = booleanPreferencesKey("enable_double_tap_seek")
+        val SWIPE_GESTURES = booleanPreferencesKey("enable_swipe_gestures")
+
+        val THEME = stringPreferencesKey("theme")
+        val DEFAULT_START_TAB = stringPreferencesKey("default_start_tab")
+        val CONTENT_COUNTRY = stringPreferencesKey("content_country")
+        val HIDE_SHORTS_TAB = booleanPreferencesKey("hide_shorts_tab")
+        val HIDE_MUSIC_TAB = booleanPreferencesKey("hide_music_tab")
+        val FILTER_SHORTS_FEEDS = booleanPreferencesKey("filter_shorts_feeds")
+        val SHOW_CONTINUE_WATCHING = booleanPreferencesKey("show_continue_watching")
+        val COMPACT_FEED_CARDS = booleanPreferencesKey("compact_feed_cards")
+        val HIDE_COMMENTS = booleanPreferencesKey("hide_comments")
+        val HIDE_RELATED = booleanPreferencesKey("hide_related_videos")
+
         val SPONSOR_BLOCK = booleanPreferencesKey("sponsor_block_enabled")
+        val SPONSOR_BASE_URL = stringPreferencesKey("sponsor_block_base_url")
         val SPONSOR_ACTION = stringPreferencesKey("sponsor_action_mode")
         val SPONSOR_INTRO_ACTION = stringPreferencesKey("sponsor_intro_action")
+        val SPONSOR_FILLER_ACTION = stringPreferencesKey("sponsor_filler_action")
         val RYD = booleanPreferencesKey("ryd_enabled")
         val DEARROW = booleanPreferencesKey("dearrow_enabled")
+
+        val PAUSE_WATCH_HISTORY = booleanPreferencesKey("pause_watch_history")
+        val PAUSE_SEARCH_HISTORY = booleanPreferencesKey("pause_search_history")
+        val BLOCKED_KEYWORDS = stringPreferencesKey("blocked_keywords")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
-        val THEME = stringPreferencesKey("theme")
     }
 
-    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
-            streamEngine = prefs[Keys.STREAM_ENGINE]
-                ?.let { runCatching { StreamEngine.valueOf(it) }.getOrNull() }
-                ?: StreamEngine.AUTO,
-            downloadEngine = prefs[Keys.DOWNLOAD_ENGINE]
-                ?.let { runCatching { DownloadEngine.valueOf(it) }.getOrNull() }
-                ?: DownloadEngine.YTDLP,
-            preferredQualityHeight = prefs[Keys.PREFERRED_QUALITY] ?: 720,
-            defaultDownloadQuality = prefs[Keys.DOWNLOAD_QUALITY] ?: "1080p",
-            embedSubtitles = prefs[Keys.EMBED_SUBS] ?: true,
-            backgroundPlayback = prefs[Keys.BACKGROUND_PLAYBACK] ?: true,
-            autoPlayNext = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
-            sponsorBlockEnabled = prefs[Keys.SPONSOR_BLOCK] ?: true,
-            sponsorActionMode = prefs[Keys.SPONSOR_ACTION]
-                ?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() }
-                ?: SponsorAction.AUTO_SKIP,
-            sponsorIntroAction = prefs[Keys.SPONSOR_INTRO_ACTION]
-                ?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() }
-                ?: SponsorAction.MANUAL_PROMPT,
-            rydEnabled = prefs[Keys.RYD] ?: true,
-            deArrowEnabled = prefs[Keys.DEARROW] ?: false,
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            theme = prefs[Keys.THEME]
-                ?.let { id -> ThemeOption.entries.firstOrNull { it.id == id } }
-                ?: ThemeOption.OLED_BLACK,
+            streamEngine = p[Keys.STREAM_ENGINE]?.let { runCatching { StreamEngine.valueOf(it) }.getOrNull() } ?: StreamEngine.AUTO,
+            downloadEngine = p[Keys.DOWNLOAD_ENGINE]?.let { runCatching { DownloadEngine.valueOf(it) }.getOrNull() } ?: DownloadEngine.YTDLP,
+            preferredQualityHeight = p[Keys.PREFERRED_QUALITY] ?: 720,
+            mobileQualityHeight = p[Keys.MOBILE_QUALITY] ?: 480,
+            defaultDownloadQuality = p[Keys.DOWNLOAD_QUALITY] ?: "1080p",
+            wifiOnlyDownloads = p[Keys.WIFI_ONLY_DL] ?: false,
+            embedSubtitles = p[Keys.EMBED_SUBS] ?: true,
+            downloadEmbedThumbnail = p[Keys.DL_EMBED_THUMB] ?: true,
+            downloadIncludeChannel = p[Keys.DL_INCLUDE_CHANNEL] ?: false,
+            ytDlpCustomArgs = p[Keys.YTDLP_CUSTOM_ARGS].orEmpty(),
+
+            backgroundPlayback = p[Keys.BACKGROUND_PLAYBACK] ?: true,
+            autoPlayNext = p[Keys.AUTO_PLAY_NEXT] ?: true,
+            autoResumeEnabled = p[Keys.AUTO_RESUME] ?: true,
+            skipSilenceEnabled = p[Keys.SKIP_SILENCE] ?: false,
+            defaultPlaybackSpeed = p[Keys.DEFAULT_SPEED] ?: 1.0f,
+            seekStepSeconds = p[Keys.SEEK_STEP] ?: 10,
+            enableDoubleTapSeek = p[Keys.DOUBLE_TAP_SEEK] ?: true,
+            enableSwipeGestures = p[Keys.SWIPE_GESTURES] ?: true,
+
+            theme = p[Keys.THEME]?.let { id -> ThemeOption.entries.firstOrNull { it.id == id } } ?: ThemeOption.OLED_BLACK,
+            defaultStartTab = p[Keys.DEFAULT_START_TAB] ?: "home",
+            contentCountry = p[Keys.CONTENT_COUNTRY] ?: "IN",
+            hideShortsTab = p[Keys.HIDE_SHORTS_TAB] ?: false,
+            hideMusicTab = p[Keys.HIDE_MUSIC_TAB] ?: false,
+            filterShortsFromFeeds = p[Keys.FILTER_SHORTS_FEEDS] ?: false,
+            showContinueWatching = p[Keys.SHOW_CONTINUE_WATCHING] ?: true,
+            compactFeedCards = p[Keys.COMPACT_FEED_CARDS] ?: false,
+            hideComments = p[Keys.HIDE_COMMENTS] ?: false,
+            hideRelatedVideos = p[Keys.HIDE_RELATED] ?: false,
+
+            sponsorBlockEnabled = p[Keys.SPONSOR_BLOCK] ?: true,
+            sponsorBlockBaseUrl = p[Keys.SPONSOR_BASE_URL] ?: "https://sponsor.ajay.app",
+            sponsorActionMode = p[Keys.SPONSOR_ACTION]?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() } ?: SponsorAction.AUTO_SKIP,
+            sponsorIntroAction = p[Keys.SPONSOR_INTRO_ACTION]?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() } ?: SponsorAction.MANUAL_PROMPT,
+            sponsorFillerAction = p[Keys.SPONSOR_FILLER_ACTION]?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() } ?: SponsorAction.OFF,
+            rydEnabled = p[Keys.RYD] ?: true,
+            deArrowEnabled = p[Keys.DEARROW] ?: false,
+
+            pauseWatchHistory = p[Keys.PAUSE_WATCH_HISTORY] ?: false,
+            pauseSearchHistory = p[Keys.PAUSE_SEARCH_HISTORY] ?: false,
+            blockedKeywords = p[Keys.BLOCKED_KEYWORDS].orEmpty(),
+            autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: true,
         )
     }
 
-    suspend fun setStreamEngine(engine: StreamEngine) {
-        context.dataStore.edit { it[Keys.STREAM_ENGINE] = engine.name }
-    }
+    suspend fun setStreamEngine(engine: StreamEngine) { context.dataStore.edit { it[Keys.STREAM_ENGINE] = engine.name } }
+    suspend fun setDownloadEngine(engine: DownloadEngine) { context.dataStore.edit { it[Keys.DOWNLOAD_ENGINE] = engine.name } }
+    suspend fun setPreferredQuality(height: Int) { context.dataStore.edit { it[Keys.PREFERRED_QUALITY] = height } }
+    suspend fun setMobileQuality(height: Int) { context.dataStore.edit { it[Keys.MOBILE_QUALITY] = height } }
+    suspend fun setWifiOnlyDownloads(enabled: Boolean) { context.dataStore.edit { it[Keys.WIFI_ONLY_DL] = enabled } }
+    suspend fun setEmbedSubtitles(enabled: Boolean) { context.dataStore.edit { it[Keys.EMBED_SUBS] = enabled } }
+    suspend fun setDownloadEmbedThumbnail(enabled: Boolean) { context.dataStore.edit { it[Keys.DL_EMBED_THUMB] = enabled } }
+    suspend fun setDownloadIncludeChannel(enabled: Boolean) { context.dataStore.edit { it[Keys.DL_INCLUDE_CHANNEL] = enabled } }
+    suspend fun setYtDlpCustomArgs(args: String) { context.dataStore.edit { it[Keys.YTDLP_CUSTOM_ARGS] = args } }
 
-    suspend fun setDownloadEngine(engine: DownloadEngine) {
-        context.dataStore.edit { it[Keys.DOWNLOAD_ENGINE] = engine.name }
-    }
+    suspend fun setBackgroundPlayback(enabled: Boolean) { context.dataStore.edit { it[Keys.BACKGROUND_PLAYBACK] = enabled } }
+    suspend fun setAutoPlayNext(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_PLAY_NEXT] = enabled } }
+    suspend fun setAutoResumeEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_RESUME] = enabled } }
+    suspend fun setSkipSilenceEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.SKIP_SILENCE] = enabled } }
+    suspend fun setDefaultPlaybackSpeed(speed: Float) { context.dataStore.edit { it[Keys.DEFAULT_SPEED] = speed } }
+    suspend fun setSeekStepSeconds(seconds: Int) { context.dataStore.edit { it[Keys.SEEK_STEP] = seconds } }
+    suspend fun setEnableDoubleTapSeek(enabled: Boolean) { context.dataStore.edit { it[Keys.DOUBLE_TAP_SEEK] = enabled } }
+    suspend fun setEnableSwipeGestures(enabled: Boolean) { context.dataStore.edit { it[Keys.SWIPE_GESTURES] = enabled } }
 
-    suspend fun setPreferredQuality(height: Int) {
-        context.dataStore.edit { it[Keys.PREFERRED_QUALITY] = height }
-    }
+    suspend fun setTheme(theme: ThemeOption) { context.dataStore.edit { it[Keys.THEME] = theme.id } }
+    suspend fun setDefaultStartTab(tab: String) { context.dataStore.edit { it[Keys.DEFAULT_START_TAB] = tab } }
+    suspend fun setContentCountry(code: String) { context.dataStore.edit { it[Keys.CONTENT_COUNTRY] = code } }
+    suspend fun setHideShortsTab(enabled: Boolean) { context.dataStore.edit { it[Keys.HIDE_SHORTS_TAB] = enabled } }
+    suspend fun setHideMusicTab(enabled: Boolean) { context.dataStore.edit { it[Keys.HIDE_MUSIC_TAB] = enabled } }
+    suspend fun setFilterShortsFromFeeds(enabled: Boolean) { context.dataStore.edit { it[Keys.FILTER_SHORTS_FEEDS] = enabled } }
+    suspend fun setShowContinueWatching(enabled: Boolean) { context.dataStore.edit { it[Keys.SHOW_CONTINUE_WATCHING] = enabled } }
+    suspend fun setCompactFeedCards(enabled: Boolean) { context.dataStore.edit { it[Keys.COMPACT_FEED_CARDS] = enabled } }
+    suspend fun setHideComments(enabled: Boolean) { context.dataStore.edit { it[Keys.HIDE_COMMENTS] = enabled } }
+    suspend fun setHideRelatedVideos(enabled: Boolean) { context.dataStore.edit { it[Keys.HIDE_RELATED] = enabled } }
 
-    suspend fun setDefaultDownloadQuality(quality: String) {
-        context.dataStore.edit { it[Keys.DOWNLOAD_QUALITY] = quality }
-    }
+    suspend fun setSponsorBlockEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.SPONSOR_BLOCK] = enabled } }
+    suspend fun setSponsorBlockBaseUrl(url: String) { context.dataStore.edit { it[Keys.SPONSOR_BASE_URL] = url } }
+    suspend fun setSponsorActionMode(action: SponsorAction) { context.dataStore.edit { it[Keys.SPONSOR_ACTION] = action.name } }
+    suspend fun setSponsorIntroAction(action: SponsorAction) { context.dataStore.edit { it[Keys.SPONSOR_INTRO_ACTION] = action.name } }
+    suspend fun setSponsorFillerAction(action: SponsorAction) { context.dataStore.edit { it[Keys.SPONSOR_FILLER_ACTION] = action.name } }
+    suspend fun setRydEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.RYD] = enabled } }
+    suspend fun setDeArrowEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.DEARROW] = enabled } }
 
-    suspend fun setEmbedSubtitles(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.EMBED_SUBS] = enabled }
-    }
+    suspend fun setPauseWatchHistory(enabled: Boolean) { context.dataStore.edit { it[Keys.PAUSE_WATCH_HISTORY] = enabled } }
+    suspend fun setPauseSearchHistory(enabled: Boolean) { context.dataStore.edit { it[Keys.PAUSE_SEARCH_HISTORY] = enabled } }
+    suspend fun setBlockedKeywords(raw: String) { context.dataStore.edit { it[Keys.BLOCKED_KEYWORDS] = raw } }
+    suspend fun setAutoCheckUpdates(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled } }
 
-    suspend fun setBackgroundPlayback(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.BACKGROUND_PLAYBACK] = enabled }
-    }
-
-    suspend fun setAutoPlayNext(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_PLAY_NEXT] = enabled }
-    }
-
-    suspend fun setSponsorBlockEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SPONSOR_BLOCK] = enabled }
-    }
-
-    suspend fun setSponsorActionMode(action: SponsorAction) {
-        context.dataStore.edit { it[Keys.SPONSOR_ACTION] = action.name }
-    }
-
-    suspend fun setSponsorIntroAction(action: SponsorAction) {
-        context.dataStore.edit { it[Keys.SPONSOR_INTRO_ACTION] = action.name }
-    }
-
-    suspend fun setRydEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.RYD] = enabled }
-    }
-
-    suspend fun setDeArrowEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.DEARROW] = enabled }
-    }
-
-    suspend fun setAutoCheckUpdates(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
-    }
-
-    suspend fun setTheme(theme: ThemeOption) {
-        context.dataStore.edit { it[Keys.THEME] = theme.id }
+    suspend fun resetAllDefaults() {
+        context.dataStore.edit { it.clear() }
     }
 }

@@ -1,9 +1,13 @@
 package io.github.ytfloss.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import coil.imageLoader
+import io.github.ytfloss.data.model.UserControlHelpers
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -249,6 +253,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedPlaylistVideos = MutableStateFlow<List<VideoItem>>(emptyList())
     val selectedPlaylistVideos: StateFlow<List<VideoItem>> = _selectedPlaylistVideos.asStateFlow()
+
+    private val _sleepTimerEndMs = MutableStateFlow(0L)
+    private val _sleepTimerRemainingMs = MutableStateFlow(0L)
+    val sleepTimerRemainingMs: StateFlow<Long> = _sleepTimerRemainingMs.asStateFlow()
+
+    private val _sleepAtEndOfMedia = MutableStateFlow(false)
+    val sleepAtEndOfMedia: StateFlow<Boolean> = _sleepAtEndOfMedia.asStateFlow()
+
+    private val _loopVideo = MutableStateFlow(false)
+    val loopVideo: StateFlow<Boolean> = _loopVideo.asStateFlow()
+
     private var playlistVideosJob: Job? = null
     private var playerFlagsJob: Job? = null
 
@@ -259,6 +274,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                if (_sleepAtEndOfMedia.value) {
+                    _sleepAtEndOfMedia.value = false
+                    exoPlayer.pause()
+                    _toastMessage.value = "Sleep timer paused playback"
+                    return
+                }
+                if (_loopVideo.value) {
+                    exoPlayer.seekTo(0L)
+                    exoPlayer.playWhenReady = true
+                    return
+                }
                 val q = _queueState.value
                 when {
                     q.repeatMode == RepeatMode.ONE -> {
@@ -280,9 +306,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         exoPlayer.addListener(playerListener)
 
-        // Periodic sync: progress bar, resume position, and per-category SponsorBlock handler
+        // Apply skipSilence & default country reactively when settings load/change
+        viewModelScope.launch {
+            settings.collect { st ->
+                exoPlayer.skipSilenceEnabled = st.skipSilenceEnabled
+            }
+        }
+
+        // Periodic sync: progress bar, resume position, SponsorBlock, and Sleep Timer countdown
         viewModelScope.launch {
             while (isActive) {
+                val endMs = _sleepTimerEndMs.value
+                if (endMs > 0L) {
+                    val left = endMs - System.currentTimeMillis()
+                    if (left <= 0L) {
+                        _sleepTimerEndMs.value = 0L
+                        _sleepTimerRemainingMs.value = 0L
+                        exoPlayer.pause()
+                        _toastMessage.value = "Sleep timer expired — paused"
+                    } else {
+                        _sleepTimerRemainingMs.value = left
+                    }
+                }
+
                 val state = _playerState.value
                 val activeVideo = state.video
                 val dur = exoPlayer.duration.takeIf { it > 0L } ?: 0L
@@ -317,7 +363,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    if (pos > 5000L && exoPlayer.isPlaying) {
+                    if (!settings.value.pauseWatchHistory && pos > 5000L && exoPlayer.isPlaying) {
                         repo.updateWatchPosition(activeVideo.id, pos)
                     }
                 }
@@ -455,7 +501,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isBlank()) return
         suggestionJob?.cancel()
         viewModelScope.launch {
-            repo.recordSearchQuery(trimmed)
+            if (!settings.value.pauseSearchHistory) {
+                repo.recordSearchQuery(trimmed)
+            }
             _searchState.update {
                 it.copy(query = trimmed, filter = filter, suggestions = emptyList(), isLoading = true, errorMessage = null)
             }
@@ -519,7 +567,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Parallel SponsorBlock, RYD, DeArrow, and Lyrics (for audio mode)
         if (settings.value.sponsorBlockEnabled) {
             viewModelScope.launch {
-                val segs = communityApis.getSponsorSegments(video.id)
+                val segs = communityApis.getSponsorSegments(
+                    videoId = video.id,
+                    baseUrl = settings.value.sponsorBlockBaseUrl,
+                )
                 if (segs.isNotEmpty() && _playerState.value.video?.id == video.id) {
                     _playerState.update { it.copy(sponsorSegments = segs) }
                 }
@@ -554,13 +605,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val savedPosMs = repo.getSavedPositionMs(video.id)
-            repo.recordWatch(video)
+            val savedPosMs = if (settings.value.autoResumeEnabled) repo.getSavedPositionMs(video.id) else 0L
+            if (!settings.value.pauseWatchHistory) {
+                repo.recordWatch(video)
+            }
             val engineToUse = overrideEngine ?: settings.value.streamEngine
             val res = repo.resolveStream(video.url, engineToUse)
             res.onSuccess { details ->
+                val targetHeight = UserControlHelpers.resolveNetworkAwareHeight(
+                    isMetered = isMeteredNetwork(),
+                    wifiHeight = settings.value.preferredQualityHeight,
+                    mobileHeight = settings.value.mobileQualityHeight,
+                )
                 val (primaryUrl, pairedAudioUrl) = details.bestPlaybackSource(
-                    preferredHeight = settings.value.preferredQualityHeight,
+                    preferredHeight = targetHeight,
                     audioOnly = audioOnly,
                 )
                 if (primaryUrl.isNullOrBlank()) {
@@ -593,9 +651,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 observePlayerFlags(enrichedVideo)
                 val durationMs = details.durationSeconds * 1000L
-                val resumeMs = if (!audioOnly && savedPosMs > 5_000L && (durationMs <= 0L || savedPosMs < durationMs - 10_000L)) {
+                val resumeMs = if (!audioOnly && settings.value.autoResumeEnabled &&
+                    savedPosMs > 5_000L && (durationMs <= 0L || savedPosMs < durationMs - 10_000L)
+                ) {
                     savedPosMs
                 } else 0L
+                exoPlayer.setPlaybackSpeed(settings.value.defaultPlaybackSpeed)
                 startExoPlayback(
                     video = enrichedVideo,
                     videoOrAudioUrl = primaryUrl,
@@ -925,15 +986,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         engine: DownloadEngine,
         embedSubs: Boolean,
     ) {
+        if (settings.value.wifiOnlyDownloads && isMeteredNetwork()) {
+            _toastMessage.value = "Wi-Fi only downloads enabled — connect to Wi-Fi or turn it off in Settings"
+            return
+        }
         repo.enqueueDownload(
             video = video,
             mode = mode,
             qualityLabel = qualityLabel,
             engine = engine,
             embedSubtitles = embedSubs,
+            embedThumbnail = settings.value.downloadEmbedThumbnail,
+            includeChannelName = settings.value.downloadIncludeChannel,
+            customArgs = settings.value.ytDlpCustomArgs,
         )
         _downloadSheetVideo.value = null
         _toastMessage.value = "Download queued via ${if (engine == DownloadEngine.YTDLP) "yt-dlp" else "NewPipe"}"
+    }
+
+    private fun isMeteredNetwork(): Boolean {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        return runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
     }
 
     fun cancelDownload(taskId: String) = repo.cancelDownload(taskId)
@@ -1055,24 +1128,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Settings & yt-dlp updater ---
+    // --- Sleep Timer & Loop ---
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        _sleepAtEndOfMedia.value = false
+        if (minutes <= 0) {
+            _sleepTimerEndMs.value = 0L
+            _sleepTimerRemainingMs.value = 0L
+            _toastMessage.value = "Sleep timer off"
+        } else {
+            val end = System.currentTimeMillis() + minutes * 60_000L
+            _sleepTimerEndMs.value = end
+            _sleepTimerRemainingMs.value = minutes * 60_000L
+            _toastMessage.value = "Sleep timer set for ${minutes}m"
+        }
+    }
+
+    fun setSleepTimerEndOfMedia() {
+        _sleepTimerEndMs.value = 0L
+        _sleepTimerRemainingMs.value = 0L
+        _sleepAtEndOfMedia.value = true
+        _toastMessage.value = "Will pause at end of video/track"
+    }
+
+    fun cancelSleepTimer() {
+        _sleepTimerEndMs.value = 0L
+        _sleepTimerRemainingMs.value = 0L
+        _sleepAtEndOfMedia.value = false
+    }
+
+    fun toggleLoopVideo() {
+        val next = !_loopVideo.value
+        _loopVideo.value = next
+        _toastMessage.value = if (next) "Loop video ON" else "Loop video OFF"
+    }
+
+    // --- Settings, Caches & Reset ---
 
     fun setTheme(theme: ThemeOption) = viewModelScope.launch { settingsRepo.setTheme(theme) }
     fun setStreamEngine(engine: StreamEngine) = viewModelScope.launch { settingsRepo.setStreamEngine(engine) }
     fun setDownloadEngine(engine: DownloadEngine) = viewModelScope.launch { settingsRepo.setDownloadEngine(engine) }
     fun setPreferredQuality(height: Int) = viewModelScope.launch { settingsRepo.setPreferredQuality(height) }
+    fun setMobileQuality(height: Int) = viewModelScope.launch { settingsRepo.setMobileQuality(height) }
+    fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { settingsRepo.setWifiOnlyDownloads(enabled) }
     fun setEmbedSubtitles(enabled: Boolean) = viewModelScope.launch { settingsRepo.setEmbedSubtitles(enabled) }
+    fun setDownloadEmbedThumbnail(enabled: Boolean) = viewModelScope.launch { settingsRepo.setDownloadEmbedThumbnail(enabled) }
+    fun setDownloadIncludeChannel(enabled: Boolean) = viewModelScope.launch { settingsRepo.setDownloadIncludeChannel(enabled) }
+    fun setYtDlpCustomArgs(args: String) = viewModelScope.launch { settingsRepo.setYtDlpCustomArgs(args) }
+
     fun setBackgroundPlayback(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBackgroundPlayback(enabled) }
     fun setAutoPlayNext(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoPlayNext(enabled) }
+    fun setAutoResumeEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoResumeEnabled(enabled) }
+    fun setSkipSilenceEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setSkipSilenceEnabled(enabled) }
+    fun setDefaultPlaybackSpeed(speed: Float) = viewModelScope.launch {
+        settingsRepo.setDefaultPlaybackSpeed(speed)
+        exoPlayer.setPlaybackSpeed(speed)
+    }
+    fun setSeekStepSeconds(seconds: Int) = viewModelScope.launch { settingsRepo.setSeekStepSeconds(seconds) }
+    fun setEnableDoubleTapSeek(enabled: Boolean) = viewModelScope.launch { settingsRepo.setEnableDoubleTapSeek(enabled) }
+    fun setEnableSwipeGestures(enabled: Boolean) = viewModelScope.launch { settingsRepo.setEnableSwipeGestures(enabled) }
+
+    fun setDefaultStartTab(tab: String) = viewModelScope.launch { settingsRepo.setDefaultStartTab(tab) }
+    fun setContentCountry(code: String) = viewModelScope.launch {
+        settingsRepo.setContentCountry(code)
+        app.newPipeEngine.setContentCountry(code)
+        _toastMessage.value = "Region set to $code"
+        loadHomeFeed(_homeState.value.selectedCategory)
+    }
+    fun setHideShortsTab(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHideShortsTab(enabled) }
+    fun setHideMusicTab(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHideMusicTab(enabled) }
+    fun setFilterShortsFromFeeds(enabled: Boolean) = viewModelScope.launch { settingsRepo.setFilterShortsFromFeeds(enabled) }
+    fun setShowContinueWatching(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowContinueWatching(enabled) }
+    fun setCompactFeedCards(enabled: Boolean) = viewModelScope.launch { settingsRepo.setCompactFeedCards(enabled) }
+    fun setHideComments(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHideComments(enabled) }
+    fun setHideRelatedVideos(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHideRelatedVideos(enabled) }
+
     fun setSponsorBlockEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setSponsorBlockEnabled(enabled) }
+    fun setSponsorBlockBaseUrl(url: String) = viewModelScope.launch { settingsRepo.setSponsorBlockBaseUrl(url) }
     fun setSponsorActionMode(action: SponsorAction) = viewModelScope.launch { settingsRepo.setSponsorActionMode(action) }
     fun setSponsorIntroAction(action: SponsorAction) = viewModelScope.launch { settingsRepo.setSponsorIntroAction(action) }
+    fun setSponsorFillerAction(action: SponsorAction) = viewModelScope.launch { settingsRepo.setSponsorFillerAction(action) }
     fun setRydEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setRydEnabled(enabled) }
     fun setDeArrowEnabled(enabled: Boolean) = viewModelScope.launch {
         settingsRepo.setDeArrowEnabled(enabled)
         if (enabled) enrichDeArrowForFeed(_homeState.value.items.take(12))
     }
+
+    fun setPauseWatchHistory(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPauseWatchHistory(enabled) }
+    fun setPauseSearchHistory(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPauseSearchHistory(enabled) }
+    fun setBlockedKeywords(raw: String) = viewModelScope.launch { settingsRepo.setBlockedKeywords(raw) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoCheckUpdates(enabled) }
+
+    fun clearAllCaches() {
+        viewModelScope.launch {
+            communityApis.clearCaches()
+            _deArrowOverrides.value = emptyMap()
+            runCatching { app.imageLoader.memoryCache?.clear() }
+            runCatching { app.cacheDir.deleteRecursively() }
+            _toastMessage.value = "Caches cleared"
+        }
+    }
+
+    fun resetAllSettings() {
+        viewModelScope.launch {
+            settingsRepo.resetAllDefaults()
+            _toastMessage.value = "All settings reset to defaults"
+        }
+    }
 
     fun updateYtDlp() {
         viewModelScope.launch {

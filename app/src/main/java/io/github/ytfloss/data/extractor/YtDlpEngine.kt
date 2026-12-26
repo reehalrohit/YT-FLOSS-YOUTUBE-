@@ -130,6 +130,9 @@ class YtDlpEngine(private val context: Context) {
         mode: DownloadMode,
         qualityLabel: String,
         embedSubtitles: Boolean,
+        embedThumbnail: Boolean = true,
+        channelName: String = "",
+        customArgs: String = "",
         onProgress: (progress: Float, etaSeconds: Long) -> Unit,
     ): Result<String> = withContext(Dispatchers.IO) {
         ensureInitialized().onFailure { return@withContext Result.failure(it) }
@@ -137,7 +140,8 @@ class YtDlpEngine(private val context: Context) {
             val outputDir = defaultDownloadDirectory()
             outputDir.mkdirs()
 
-            val safeName = Formatters.sanitizeFileName(title)
+            val baseTitle = if (channelName.isNotBlank()) "$channelName - $title" else title
+            val safeName = Formatters.sanitizeFileName(baseTitle)
             val template = File(outputDir, "$safeName.%(ext)s").absolutePath
 
             val request = YoutubeDLRequest(url)
@@ -148,8 +152,14 @@ class YtDlpEngine(private val context: Context) {
             if (mode == DownloadMode.AUDIO) {
                 if (ffmpegReady) {
                     request.addOption("-x")
-                    request.addOption("--audio-format", if (qualityLabel.contains("MP3", ignoreCase = true)) "mp3" else "m4a")
+                    val fmt = when {
+                        qualityLabel.contains("MP3", ignoreCase = true) -> "mp3"
+                        qualityLabel.contains("OPUS", ignoreCase = true) -> "opus"
+                        else -> "m4a"
+                    }
+                    request.addOption("--audio-format", fmt)
                     request.addOption("--audio-quality", "0")
+                    if (embedThumbnail) request.addOption("--embed-thumbnail")
                 } else {
                     request.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
                 }
@@ -168,12 +178,18 @@ class YtDlpEngine(private val context: Context) {
                 request.addOption("-f", selector)
                 if (ffmpegReady) {
                     request.addOption("--merge-output-format", "mp4")
+                    if (embedThumbnail) request.addOption("--embed-thumbnail")
                 }
                 if (embedSubtitles && ffmpegReady) {
                     request.addOption("--write-auto-subs")
                     request.addOption("--sub-langs", "en.*")
                     request.addOption("--embed-subs")
                 }
+            }
+
+            // Append power-user custom yt-dlp CLI flags
+            io.github.ytfloss.data.model.UserControlHelpers.parseCustomArgs(customArgs).forEach { token ->
+                request.addOption(token)
             }
 
             YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, _ ->

@@ -67,7 +67,7 @@ fun DownloadBottomSheet(
         listOf("720p", "480p", "360p")
     }
     val audioQualities = if (selectedEngine == DownloadEngine.YTDLP) {
-        listOf("M4A Best", "MP3 320k")
+        listOf("M4A Best", "MP3 320k", "OPUS Best")
     } else {
         listOf("M4A Best")
     }

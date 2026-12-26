@@ -32,10 +32,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,17 +66,42 @@ fun SettingsScreen(
     isCheckingUpdate: Boolean = false,
     onBack: () -> Unit,
     onThemeSelected: (ThemeOption) -> Unit,
+    onStartTabSelected: (String) -> Unit = {},
+    onContentCountrySelected: (String) -> Unit = {},
+    onHideShortsTabChanged: (Boolean) -> Unit = {},
+    onHideMusicTabChanged: (Boolean) -> Unit = {},
+    onFilterShortsFromFeedsChanged: (Boolean) -> Unit = {},
+    onShowContinueWatchingChanged: (Boolean) -> Unit = {},
+    onCompactFeedCardsChanged: (Boolean) -> Unit = {},
+    onHideCommentsChanged: (Boolean) -> Unit = {},
+    onHideRelatedVideosChanged: (Boolean) -> Unit = {},
     onStreamEngineSelected: (StreamEngine) -> Unit,
     onDownloadEngineSelected: (DownloadEngine) -> Unit,
     onPreferredQualitySelected: (Int) -> Unit,
+    onMobileQualitySelected: (Int) -> Unit = {},
+    onWifiOnlyDownloadsChanged: (Boolean) -> Unit = {},
     onEmbedSubsChanged: (Boolean) -> Unit,
+    onDownloadEmbedThumbChanged: (Boolean) -> Unit = {},
+    onDownloadIncludeChannelChanged: (Boolean) -> Unit = {},
+    onYtDlpCustomArgsSaved: (String) -> Unit = {},
     onBackgroundPlaybackChanged: (Boolean) -> Unit,
     onAutoPlayNextChanged: (Boolean) -> Unit,
+    onAutoResumeChanged: (Boolean) -> Unit = {},
+    onSkipSilenceChanged: (Boolean) -> Unit = {},
+    onDefaultSpeedSelected: (Float) -> Unit = {},
+    onSeekStepSelected: (Int) -> Unit = {},
+    onDoubleTapSeekChanged: (Boolean) -> Unit = {},
+    onSwipeGesturesChanged: (Boolean) -> Unit = {},
     onSponsorBlockChanged: (Boolean) -> Unit,
+    onSponsorBlockBaseUrlSaved: (String) -> Unit = {},
     onSponsorActionModeChanged: (SponsorAction) -> Unit = {},
     onSponsorIntroActionChanged: (SponsorAction) -> Unit = {},
+    onSponsorFillerActionChanged: (SponsorAction) -> Unit = {},
     onRydChanged: (Boolean) -> Unit,
     onDeArrowChanged: (Boolean) -> Unit,
+    onPauseWatchHistoryChanged: (Boolean) -> Unit = {},
+    onPauseSearchHistoryChanged: (Boolean) -> Unit = {},
+    onBlockedKeywordsSaved: (String) -> Unit = {},
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onImportNewPipeSubs: () -> Unit,
@@ -80,8 +110,14 @@ fun SettingsScreen(
     onExportFullBackup: () -> Unit = {},
     onUpdateYtDlp: () -> Unit,
     onClearHistory: () -> Unit,
+    onClearSearchHistory: () -> Unit = {},
+    onClearCaches: () -> Unit = {},
+    onResetDefaults: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    var keywordsDraft by remember(settings.blockedKeywords) { mutableStateOf(settings.blockedKeywords) }
+    var sbUrlDraft by remember(settings.sponsorBlockBaseUrl) { mutableStateOf(settings.sponsorBlockBaseUrl) }
+    var ytDlpArgsDraft by remember(settings.ytDlpCustomArgs) { mutableStateOf(settings.ytDlpCustomArgs) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -91,7 +127,7 @@ fun SettingsScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
             }
-            Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("Settings & Controls", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
 
         LazyColumn(
@@ -99,8 +135,9 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "themes") {
-                SettingsSection(title = "Appearance") {
+            // 1. Appearance, Tabs & Layout Control
+            item(key = "themes_layout") {
+                SettingsSection(title = "Appearance & Layout") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(ThemeOption.entries) { option ->
                             val preview = colorSchemeFor(option)
@@ -136,27 +173,87 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Default start tab", style = MaterialTheme.typography.titleSmall)
+                    val tabOptions = listOf("home" to "Home", "subs" to "Subs", "music" to "Music", "library" to "Library")
+                    FlowFilterChipRow(
+                        chips = tabOptions.map { it.second },
+                        selectedChip = tabOptions.firstOrNull { it.first == settings.defaultStartTab }?.second ?: "Home",
+                        onChipSelected = { label -> tabOptions.firstOrNull { it.second == label }?.let { onStartTabSelected(it.first) } },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Content region", style = MaterialTheme.typography.titleSmall)
+                    FlowFilterChipRow(
+                        chips = listOf("IN", "US", "GB", "CA", "AU", "DE", "JP", "BR"),
+                        selectedChip = settings.contentCountry,
+                        onChipSelected = onContentCountrySelected,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    ToggleRow("Hide Shorts tab", settings.hideShortsTab, onHideShortsTabChanged)
+                    ToggleRow("Hide Music tab", settings.hideMusicTab, onHideMusicTabChanged)
+                    ToggleRow("Hide Shorts from feeds", settings.filterShortsFromFeeds, onFilterShortsFromFeedsChanged)
+                    ToggleRow("Show Continue Watching shelf", settings.showContinueWatching, onShowContinueWatchingChanged)
+                    ToggleRow("Compact feed cards", settings.compactFeedCards, onCompactFeedCardsChanged)
+                    ToggleRow("Hide comments in player", settings.hideComments, onHideCommentsChanged)
+                    ToggleRow("Hide related videos in player", settings.hideRelatedVideos, onHideRelatedVideosChanged)
                 }
             }
 
-            item(key = "stream_engine") {
-                SettingsSection(title = "Streaming Engine") {
-                    Text(
-                        "Auto uses fast NewPipeExtractor first and falls back to yt-dlp automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
+            // 2. Network & Streaming Engine
+            item(key = "network_stream") {
+                SettingsSection(title = "Network & Streaming") {
                     FlowFilterChipRow(
                         chips = StreamEngine.entries.map { it.shortLabel },
                         selectedChip = settings.streamEngine.shortLabel,
                         onChipSelected = { label -> StreamEngine.entries.firstOrNull { it.shortLabel == label }?.let(onStreamEngineSelected) },
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Wi-Fi quality cap", style = MaterialTheme.typography.titleSmall)
+                    FlowFilterChipRow(
+                        chips = listOf(360, 480, 720, 1080, 1440, 2160).map { "${it}p" },
+                        selectedChip = "${settings.preferredQualityHeight}p",
+                        onChipSelected = { label -> label.removeSuffix("p").toIntOrNull()?.let(onPreferredQualitySelected) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Mobile data quality cap", style = MaterialTheme.typography.titleSmall)
+                    FlowFilterChipRow(
+                        chips = listOf(240, 360, 480, 720, 1080).map { "${it}p" },
+                        selectedChip = "${settings.mobileQualityHeight}p",
+                        onChipSelected = { label -> label.removeSuffix("p").toIntOrNull()?.let(onMobileQualitySelected) },
+                    )
+                    ToggleRow("Wi-Fi only downloads", settings.wifiOnlyDownloads, onWifiOnlyDownloadsChanged)
                 }
             }
 
-            item(key = "download_engine") {
-                SettingsSection(title = "Default Download Engine") {
+            // 3. Playback, Speed & Gestures
+            item(key = "playback_gestures") {
+                SettingsSection(title = "Playback & Gestures") {
+                    Text("Default playback speed", style = MaterialTheme.typography.titleSmall)
+                    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                    FlowFilterChipRow(
+                        chips = speeds.map { "${it}x" },
+                        selectedChip = "${settings.defaultPlaybackSpeed}x",
+                        onChipSelected = { lbl -> lbl.removeSuffix("x").toFloatOrNull()?.let(onDefaultSpeedSelected) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Double-tap seek step", style = MaterialTheme.typography.titleSmall)
+                    FlowFilterChipRow(
+                        chips = listOf(5, 10, 15, 20, 30).map { "${it}s" },
+                        selectedChip = "${settings.seekStepSeconds}s",
+                        onChipSelected = { lbl -> lbl.removeSuffix("s").toIntOrNull()?.let(onSeekStepSelected) },
+                    )
+                    ToggleRow("Double-tap left/right to seek", settings.enableDoubleTapSeek, onDoubleTapSeekChanged)
+                    ToggleRow("Swipe for brightness & volume", settings.enableSwipeGestures, onSwipeGesturesChanged)
+                    ToggleRow("Auto-resume from last position", settings.autoResumeEnabled, onAutoResumeChanged)
+                    ToggleRow("Skip silence (great for podcasts)", settings.skipSilenceEnabled, onSkipSilenceChanged)
+                    ToggleRow("Background audio playback", settings.backgroundPlayback, onBackgroundPlaybackChanged)
+                    ToggleRow("Auto-play next video", settings.autoPlayNext, onAutoPlayNextChanged)
+                }
+            }
+
+            // 4. Downloads & yt-dlp Power Options
+            item(key = "downloads_power") {
+                SettingsSection(title = "Downloads & yt-dlp") {
                     DownloadEngine.entries.forEach { engine ->
                         val selected = engine == settings.downloadEngine
                         Row(
@@ -164,87 +261,38 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { onDownloadEngineSelected(engine) }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(engine.label, style = MaterialTheme.typography.titleSmall)
                                 Text(engine.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (selected) {
-                                Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
-                            }
+                            if (selected) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                }
-            }
-
-            item(key = "quality_playback") {
-                SettingsSection(title = "Playback & Subtitles") {
-                    Text("Preferred streaming resolution (supports adaptive 1080p/1440p/4K)", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(6.dp))
-                    FlowFilterChipRow(
-                        chips = listOf(360, 480, 720, 1080, 1440, 2160).map { "${it}p" },
-                        selectedChip = "${settings.preferredQualityHeight}p",
-                        onChipSelected = { label -> label.removeSuffix("p").toIntOrNull()?.let(onPreferredQualitySelected) },
-                    )
-                    Spacer(Modifier.height(8.dp))
                     ToggleRow("Embed English subtitles", settings.embedSubtitles, onEmbedSubsChanged)
-                    ToggleRow("Background audio playback", settings.backgroundPlayback, onBackgroundPlaybackChanged)
-                    ToggleRow("Auto-play next video", settings.autoPlayNext, onAutoPlayNextChanged)
-                }
-            }
-
-            item(key = "community_enhancements") {
-                SettingsSection(title = "Community Enhancements") {
-                    ToggleRow("SponsorBlock enabled", settings.sponsorBlockEnabled, onSponsorBlockChanged)
-                    if (settings.sponsorBlockEnabled) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("Sponsors & self-promo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowFilterChipRow(
-                            chips = SponsorAction.entries.map { it.label },
-                            selectedChip = settings.sponsorActionMode.label,
-                            onChipSelected = { lbl -> SponsorAction.entries.firstOrNull { it.label == lbl }?.let(onSponsorActionModeChanged) },
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text("Intros, outros & reminders", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowFilterChipRow(
-                            chips = SponsorAction.entries.map { it.label },
-                            selectedChip = settings.sponsorIntroAction.label,
-                            onChipSelected = { lbl -> SponsorAction.entries.firstOrNull { it.label == lbl }?.let(onSponsorIntroActionChanged) },
-                        )
-                    }
-                    ToggleRow("Return YouTube Dislike", settings.rydEnabled, onRydChanged)
-                    ToggleRow("DeArrow titles & thumbnails (player + feeds)", settings.deArrowEnabled, onDeArrowChanged)
-                }
-            }
-
-            item(key = "backups") {
-                SettingsSection(title = "Backups & Imports") {
-                    Text("NewPipe Subscriptions (JSON)", style = MaterialTheme.typography.titleSmall)
+                    ToggleRow("Embed thumbnail art (FFmpeg)", settings.downloadEmbedThumbnail, onDownloadEmbedThumbChanged)
+                    ToggleRow("Include channel name in filename", settings.downloadIncludeChannel, onDownloadIncludeChannelChanged)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = ytDlpArgsDraft,
+                        onValueChange = { ytDlpArgsDraft = it },
+                        label = { Text("Custom yt-dlp CLI flags (optional)") },
+                        placeholder = { Text("--concurrent-fragments 4") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onImportNewPipeSubs, modifier = Modifier.weight(1f)) { Text("Import NewPipe") }
-                        OutlinedButton(onClick = onExportNewPipeSubs, modifier = Modifier.weight(1f)) { Text("Export NewPipe") }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Full YT Floss Backup (subs, history, likes, playlists)", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onImportFullBackup, modifier = Modifier.weight(1f)) { Text("Restore All") }
-                        OutlinedButton(onClick = onExportFullBackup, modifier = Modifier.weight(1f)) { Text("Backup All") }
-                    }
-                }
-            }
-
-            item(key = "ytdlp_updater") {
-                SettingsSection(title = "yt-dlp Binary") {
-                    Text("Installed version: ${ytDlpVersion ?: "Initialized on first use"}", style = MaterialTheme.typography.bodyMedium)
-                    if (!ytDlpUpdateStatus.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(ytDlpUpdateStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    OutlinedButton(onClick = { onYtDlpCustomArgsSaved(ytDlpArgsDraft.trim()) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Save custom yt-dlp flags")
                     }
                     Spacer(Modifier.height(10.dp))
+                    Text("yt-dlp version: ${ytDlpVersion ?: "Initialized on first use"}", style = MaterialTheme.typography.bodySmall)
+                    if (!ytDlpUpdateStatus.isNullOrBlank()) {
+                        Text(ytDlpUpdateStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Button(onClick = onUpdateYtDlp, enabled = !isUpdatingYtDlp, modifier = Modifier.fillMaxWidth()) {
                         if (isUpdatingYtDlp) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -253,49 +301,123 @@ fun SettingsScreen(
                         } else {
                             Icon(Icons.Outlined.SystemUpdateAlt, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Update yt-dlp to latest stable")
+                            Text("Update yt-dlp binary")
                         }
                     }
                 }
             }
 
+            // 5. Community Enhancements & Custom Instance URL
+            item(key = "community_enhancements") {
+                SettingsSection(title = "Community Enhancements") {
+                    ToggleRow("SponsorBlock enabled", settings.sponsorBlockEnabled, onSponsorBlockChanged)
+                    if (settings.sponsorBlockEnabled) {
+                        Text("Sponsors & self-promo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowFilterChipRow(
+                            chips = SponsorAction.entries.map { it.label },
+                            selectedChip = settings.sponsorActionMode.label,
+                            onChipSelected = { lbl -> SponsorAction.entries.firstOrNull { it.label == lbl }?.let(onSponsorActionModeChanged) },
+                        )
+                        Text("Intros, outros & reminders", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowFilterChipRow(
+                            chips = SponsorAction.entries.map { it.label },
+                            selectedChip = settings.sponsorIntroAction.label,
+                            onChipSelected = { lbl -> SponsorAction.entries.firstOrNull { it.label == lbl }?.let(onSponsorIntroActionChanged) },
+                        )
+                        Text("Filler & non-music sections", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowFilterChipRow(
+                            chips = SponsorAction.entries.map { it.label },
+                            selectedChip = settings.sponsorFillerAction.label,
+                            onChipSelected = { lbl -> SponsorAction.entries.firstOrNull { it.label == lbl }?.let(onSponsorFillerActionChanged) },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = sbUrlDraft,
+                            onValueChange = { sbUrlDraft = it },
+                            label = { Text("SponsorBlock server URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = { onSponsorBlockBaseUrlSaved(sbUrlDraft.trim()) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Save server URL")
+                        }
+                    }
+                    ToggleRow("Return YouTube Dislike", settings.rydEnabled, onRydChanged)
+                    ToggleRow("DeArrow titles & thumbnails", settings.deArrowEnabled, onDeArrowChanged)
+                }
+            }
+
+            // 6. Privacy, Keyword Filter & Data Control
+            item(key = "privacy_filters") {
+                SettingsSection(title = "Privacy, Filters & Data") {
+                    ToggleRow("Incognito: pause watch history", settings.pauseWatchHistory, onPauseWatchHistoryChanged)
+                    ToggleRow("Pause search history", settings.pauseSearchHistory, onPauseSearchHistoryChanged)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = keywordsDraft,
+                        onValueChange = { keywordsDraft = it },
+                        label = { Text("Blocked keywords / channels (comma-separated)") },
+                        placeholder = { Text("clickbait, prank, spoilers") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(onClick = { onBlockedKeywordsSaved(keywordsDraft) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Apply keyword filter")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("NewPipe Subscriptions (JSON)", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = onImportNewPipeSubs, modifier = Modifier.weight(1f)) { Text("Import NewPipe") }
+                        OutlinedButton(onClick = onExportNewPipeSubs, modifier = Modifier.weight(1f)) { Text("Export NewPipe") }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Full YT Floss Backup", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = onImportFullBackup, modifier = Modifier.weight(1f)) { Text("Restore All") }
+                        OutlinedButton(onClick = onExportFullBackup, modifier = Modifier.weight(1f)) { Text("Backup All") }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onClearHistory, modifier = Modifier.weight(1f)) { Text("Clear Watch") }
+                        OutlinedButton(onClick = onClearSearchHistory, modifier = Modifier.weight(1f)) { Text("Clear Search") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onClearCaches, modifier = Modifier.weight(1f)) { Text("Clear Caches") }
+                        OutlinedButton(onClick = onResetDefaults, modifier = Modifier.weight(1f)) { Text("Reset Settings") }
+                    }
+                }
+            }
+
+            // 7. Updates & About
             item(key = "app_updates") {
-                SettingsSection(title = "App Updates") {
+                SettingsSection(title = "App Updates & Open Source") {
                     Text("Current version: v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
                     if (latestRelease != null) {
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (latestRelease.isUpdateAvailable) "New release available: ${latestRelease.tagName}" else "Up to date (${latestRelease.tagName})",
+                            text = if (latestRelease.isUpdateAvailable) "New release: ${latestRelease.tagName}" else "Up to date (${latestRelease.tagName})",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (latestRelease.isUpdateAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     ToggleRow("Check for updates on startup", settings.autoCheckUpdates, onAutoCheckUpdatesChanged)
-                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onCheckUpdates, enabled = !isCheckingUpdate, modifier = Modifier.weight(1f)) {
                             Text(if (isCheckingUpdate) "Checking…" else "Check Updates")
                         }
                         if (latestRelease?.isUpdateAvailable == true) {
                             OutlinedButton(
-                                onClick = {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl))) }
-                                },
+                                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl))) } },
                                 modifier = Modifier.weight(1f),
                             ) { Text("Download") }
                         }
                     }
-                }
-            }
-
-            item(key = "privacy_about") {
-                SettingsSection(title = "Privacy & Open Source") {
-                    OutlinedButton(onClick = onClearHistory, modifier = Modifier.fillMaxWidth()) {
-                        Text("Clear local watch history")
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "YT Floss is free & open-source software (GPLv3). No Google account, no ads, no analytics, no telemetry. Powered by NewPipeExtractor (v0.26.5), yt-dlp (youtubedl-android 0.18.1), FFmpeg, AndroidX Media3, SponsorBlock, Return YouTube Dislike, DeArrow, and LRCLIB. UI inspired by Flow-Tube/Flow.",
+                        "GPLv3 open source. No Google account, ads, or telemetry. Powered by NewPipeExtractor, yt-dlp, FFmpeg, Media3, SponsorBlock, RYD, DeArrow & LRCLIB.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -318,7 +440,7 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }

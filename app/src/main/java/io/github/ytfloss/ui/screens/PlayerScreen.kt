@@ -115,6 +115,13 @@ fun PlayerScreen(
     sponsorSegments: List<SponsorSegment> = emptyList(),
     pendingManualSkip: SponsorSegment? = null,
     rydDislikeCount: Long = -1L,
+    seekStepSeconds: Int = 10,
+    enableDoubleTapSeek: Boolean = true,
+    enableSwipeGestures: Boolean = true,
+    hideComments: Boolean = false,
+    hideRelatedVideos: Boolean = false,
+    loopVideo: Boolean = false,
+    sleepTimerLabel: String = "",
     comments: List<CommentItem>,
     isLoadingComments: Boolean,
     onBack: () -> Unit,
@@ -123,6 +130,9 @@ fun PlayerScreen(
     onSelectSubtitle: (SubtitleOption?) -> Unit,
     onSkipPendingSponsor: () -> Unit,
     onSwitchEngine: (StreamEngine) -> Unit,
+    onToggleLoop: () -> Unit = {},
+    onSetSleepTimer: (minutes: Int) -> Unit = {},
+    onSetSleepEndOfMedia: () -> Unit = {},
     onToggleLike: () -> Unit,
     onToggleWatchLater: () -> Unit,
     onOpenSaveDialog: () -> Unit = onToggleWatchLater,
@@ -143,6 +153,7 @@ fun PlayerScreen(
     var showQualityMenu by remember { mutableStateOf(false) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
+    var showSleepMenu by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var gestureHudText by remember { mutableStateOf<String?>(null) }
 
@@ -201,18 +212,20 @@ fun PlayerScreen(
                 .fillMaxWidth()
                 .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier.aspectRatio(16f / 9f))
                 .background(Color.Black)
-                .pointerInput(Unit) {
+                .pointerInput(enableDoubleTapSeek, seekStepSeconds) {
+                    if (!enableDoubleTapSeek) return@pointerInput
                     detectTapGestures(
                         onDoubleTap = { offset ->
                             val isRight = offset.x > size.width / 2f
-                            val deltaMs = if (isRight) 10_000L else -10_000L
+                            val deltaMs = if (isRight) seekStepSeconds * 1000L else -seekStepSeconds * 1000L
                             val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
                             exoPlayer.seekTo(target)
-                            gestureHudText = if (isRight) "+10s »" else "« -10s"
+                            gestureHudText = if (isRight) "+${seekStepSeconds}s »" else "« -${seekStepSeconds}s"
                         },
                     )
                 }
-                .pointerInput(Unit) {
+                .pointerInput(enableSwipeGestures) {
+                    if (!enableSwipeGestures) return@pointerInput
                     detectVerticalDragGestures { change, dragAmount ->
                         val isLeft = change.position.x < size.width / 2f
                         if (isLeft) {
@@ -588,6 +601,43 @@ fun PlayerScreen(
                         label = if (isWatchLater) "Saved" else "Save",
                         onClick = onOpenSaveDialog,
                     )
+                    PlayerActionPill(
+                        icon = Icons.Outlined.SwapHoriz,
+                        label = if (loopVideo) "Loop: ON" else "Loop",
+                        onClick = onToggleLoop,
+                    )
+                    Box {
+                        PlayerActionPill(
+                            icon = Icons.Outlined.Speed,
+                            label = if (sleepTimerLabel.isNotBlank()) "Sleep $sleepTimerLabel" else "Sleep",
+                            onClick = { showSleepMenu = true },
+                        )
+                        DropdownMenu(expanded = showSleepMenu, onDismissRequest = { showSleepMenu = false }) {
+                            listOf(15, 30, 45, 60).forEach { mins ->
+                                DropdownMenuItem(
+                                    text = { Text("${mins} minutes") },
+                                    onClick = {
+                                        onSetSleepTimer(mins)
+                                        showSleepMenu = false
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("End of video") },
+                                onClick = {
+                                    onSetSleepEndOfMedia()
+                                    showSleepMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Off") },
+                                onClick = {
+                                    onSetSleepTimer(0)
+                                    showSleepMenu = false
+                                },
+                            )
+                        }
+                    }
                     if (sponsorSegments.isNotEmpty()) {
                         PlayerActionPill(Icons.Outlined.SkipNext, "SB (${sponsorSegments.size})", onSkipPendingSponsor)
                     }
@@ -630,40 +680,42 @@ fun PlayerScreen(
                 }
             }
 
-            item(key = "comments_preview") {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                        .clickable {
-                            showCommentsSheet = true
-                            onLoadComments()
-                        },
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = if (comments.isNotEmpty()) "Comments • ${comments.size}+" else "Comments",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        val preview = comments.firstOrNull()
-                        if (preview != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                ChannelAvatar(url = preview.authorAvatarUrl, name = preview.author, size = 24.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text(preview.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!hideComments) {
+                item(key = "comments_preview") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .clickable {
+                                showCommentsSheet = true
+                                onLoadComments()
+                            },
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (comments.isNotEmpty()) "Comments • ${comments.size}+" else "Comments",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            val preview = comments.firstOrNull()
+                            if (preview != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ChannelAvatar(url = preview.authorAvatarUrl, name = preview.author, size = 24.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(preview.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            } else {
+                                Text("Tap to load comments via NewPipeExtractor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        } else {
-                            Text("Tap to load comments via NewPipeExtractor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
 
             val related = details?.relatedVideos.orEmpty()
-            if (related.isNotEmpty()) {
+            if (!hideRelatedVideos && related.isNotEmpty()) {
                 item(key = "up_next_spacer") { Spacer(Modifier.height(6.dp)) }
                 items(related, key = { "rel_${it.id}" }) { rel ->
                     CompactVideoRow(video = rel, onClick = { onRelatedClick(rel) }, onDownloadClick = { onOpenDownload(rel) })

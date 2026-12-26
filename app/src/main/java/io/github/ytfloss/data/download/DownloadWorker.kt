@@ -50,6 +50,9 @@ class DownloadWorker(
         val engine = runCatching { DownloadEngine.valueOf(inputData.getString(KEY_ENGINE).orEmpty()) }
             .getOrDefault(DownloadEngine.YTDLP)
         val embedSubs = inputData.getBoolean(KEY_EMBED_SUBS, true)
+        val embedThumb = inputData.getBoolean(KEY_EMBED_THUMB, true)
+        val channelName = inputData.getString(KEY_CHANNEL_NAME).orEmpty()
+        val customArgs = inputData.getString(KEY_CUSTOM_ARGS).orEmpty()
         val notificationId = taskId.hashCode() and 0x7fffffff
 
         val dao = app.database.downloadDao()
@@ -65,6 +68,9 @@ class DownloadWorker(
                     mode = mode,
                     qualityLabel = qualityLabel,
                     embedSubtitles = embedSubs,
+                    embedThumbnail = embedThumb,
+                    channelName = channelName,
+                    customArgs = customArgs,
                 ) { progress, eta ->
                     val pct = (progress * 100).toInt().coerceIn(0, 100)
                     notifyProgress(notificationId, title, pct, Formatters.formatEta(eta))
@@ -205,6 +211,9 @@ class DownloadWorker(
         const val KEY_QUALITY = "quality"
         const val KEY_ENGINE = "engine"
         const val KEY_EMBED_SUBS = "embed_subs"
+        const val KEY_EMBED_THUMB = "embed_thumb"
+        const val KEY_CHANNEL_NAME = "channel_name"
+        const val KEY_CUSTOM_ARGS = "custom_args"
 
         fun enqueue(
             context: Context,
@@ -215,6 +224,9 @@ class DownloadWorker(
             qualityLabel: String,
             engine: DownloadEngine,
             embedSubs: Boolean,
+            embedThumb: Boolean = true,
+            channelName: String = "",
+            customArgs: String = "",
         ) {
             val data = Data.Builder()
                 .putString(KEY_TASK_ID, taskId)
@@ -224,6 +236,9 @@ class DownloadWorker(
                 .putString(KEY_QUALITY, qualityLabel)
                 .putString(KEY_ENGINE, engine.name)
                 .putBoolean(KEY_EMBED_SUBS, embedSubs)
+                .putBoolean(KEY_EMBED_THUMB, embedThumb)
+                .putString(KEY_CHANNEL_NAME, channelName)
+                .putString(KEY_CUSTOM_ARGS, customArgs)
                 .build()
             val req = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(data)

@@ -51,13 +51,20 @@ class CommunityApis(
     private val deArrowCache = ConcurrentHashMap<String, DeArrowOverride?>()
     private val rydCache = ConcurrentHashMap<String, DislikeStats>()
 
+    fun clearCaches() {
+        deArrowCache.clear()
+        rydCache.clear()
+    }
+
     suspend fun getSponsorSegments(
         videoId: String,
         categories: List<String> = DEFAULT_SPONSOR_CATEGORIES,
+        baseUrl: String = "https://sponsor.ajay.app",
     ): List<SponsorSegment> = withContext(Dispatchers.IO) {
         if (videoId.length != 11) return@withContext emptyList()
+        val host = io.github.ytfloss.data.model.UserControlHelpers.sanitizeBaseUrl(baseUrl, "https://sponsor.ajay.app")
         val catsParam = categories.joinToString(",") { "\"$it\"" }
-        val url = "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=[$catsParam]"
+        val url = "$host/api/skipSegments?videoID=$videoId&categories=[$catsParam]"
         runCatching {
             val req = Request.Builder().url(url).get().build()
             client.newCall(req).execute().use { res ->

@@ -128,6 +128,9 @@ class MediaRepository(
         qualityLabel: String,
         engine: DownloadEngine,
         embedSubtitles: Boolean,
+        embedThumbnail: Boolean = true,
+        includeChannelName: Boolean = false,
+        customArgs: String = "",
     ): String {
         val taskId = UUID.randomUUID().toString()
         val entity = DownloadEntity(
@@ -156,6 +159,9 @@ class MediaRepository(
             qualityLabel = qualityLabel,
             engine = engine,
             embedSubs = embedSubtitles,
+            embedThumb = embedThumbnail,
+            channelName = if (includeChannelName) video.channelName else "",
+            customArgs = customArgs,
         )
         return taskId
     }

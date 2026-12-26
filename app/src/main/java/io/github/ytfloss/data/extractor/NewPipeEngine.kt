@@ -35,7 +35,7 @@ class NewPipeEngine {
     @Volatile
     private var initialized = false
 
-    fun ensureInitialized(countryCode: String = Locale.getDefault().country.ifBlank { "US" }) {
+    fun ensureInitialized(countryCode: String = Locale.getDefault().country.ifBlank { "IN" }) {
         if (initialized) return
         synchronized(this) {
             if (!initialized) {
@@ -44,6 +44,15 @@ class NewPipeEngine {
                 NewPipe.init(OkHttpNewPipeDownloader(), localization, country)
                 initialized = true
             }
+        }
+    }
+
+    fun setContentCountry(countryCode: String) {
+        val normalized = countryCode.trim().uppercase(Locale.ROOT).ifBlank { "IN" }
+        synchronized(this) {
+            val localization = Localization.fromLocale(Locale.getDefault())
+            NewPipe.init(OkHttpNewPipeDownloader(), localization, ContentCountry(normalized))
+            initialized = true
         }
     }
 

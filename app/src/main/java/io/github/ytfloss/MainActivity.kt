@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.ytfloss.data.extractor.MediaRepository
+import io.github.ytfloss.data.model.UserControlHelpers
 import io.github.ytfloss.ui.components.BottomTab
 import io.github.ytfloss.ui.components.DownloadBottomSheet
 import io.github.ytfloss.ui.components.FlowBottomNavigationBar
@@ -130,11 +131,31 @@ private fun YtFlossAppRoot(
     viewModel: MainViewModel,
     onEnterPip: () -> Unit,
 ) {
+    val settings by viewModel.settings.collectAsState()
     var activeTab by remember { mutableStateOf(BottomTab.HOME) }
+    var appliedDefaultTab by remember { mutableStateOf(false) }
+    LaunchedEffect(settings.defaultStartTab) {
+        if (!appliedDefaultTab) {
+            appliedDefaultTab = true
+            BottomTab.entries.firstOrNull { it.route == settings.defaultStartTab }?.let { activeTab = it }
+        }
+    }
+
+    val visibleTabs = remember(settings.hideShortsTab, settings.hideMusicTab) {
+        BottomTab.entries.filter { tab ->
+            !(settings.hideShortsTab && tab == BottomTab.SHORTS) &&
+                !(settings.hideMusicTab && tab == BottomTab.MUSIC)
+        }
+    }
+    LaunchedEffect(visibleTabs) {
+        if (activeTab !in visibleTabs) {
+            activeTab = BottomTab.HOME
+        }
+    }
+
     var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
     val uiScope = rememberCoroutineScope()
 
-    val settings by viewModel.settings.collectAsState()
     val homeState by viewModel.homeState.collectAsState()
     val shortsState by viewModel.shortsState.collectAsState()
     val musicState by viewModel.musicState.collectAsState()
@@ -172,8 +193,25 @@ private fun YtFlossAppRoot(
     val isUpdatingYtDlp by viewModel.isUpdatingYtDlp.collectAsState()
     val latestRelease by viewModel.latestRelease.collectAsState()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
+    val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsState()
+    val sleepAtEndOfMedia by viewModel.sleepAtEndOfMedia.collectAsState()
+    val loopVideo by viewModel.loopVideo.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     var showSaveDialog by remember { mutableStateOf(false) }
+
+    val sleepTimerLabel = when {
+        sleepAtEndOfMedia -> "End"
+        sleepTimerRemainingMs > 0L -> UserControlHelpers.formatSleepCountdown(sleepTimerRemainingMs)
+        else -> ""
+    }
+
+    // Apply user's Shorts filter & blocked keyword/channel list cleanly on feeds
+    val filteredHomeVideos = remember(homeState.items, settings.filterShortsFromFeeds, settings.blockedKeywords) {
+        UserControlHelpers.filterFeedVideos(homeState.items, settings.filterShortsFromFeeds, settings.blockedKeywords)
+    }
+    val filteredSubsVideos = remember(subsFeed, settings.filterShortsFromFeeds, settings.blockedKeywords) {
+        UserControlHelpers.filterFeedVideos(subsFeed, settings.filterShortsFromFeeds, settings.blockedKeywords)
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -277,6 +315,7 @@ private fun YtFlossAppRoot(
                         if (subRoute == SubRoute.None) {
                             FlowBottomNavigationBar(
                                 currentRoute = activeTab.route,
+                                visibleTabs = visibleTabs,
                                 onSelect = { tab ->
                                     activeTab = tab
                                     if (tab == BottomTab.SUBS && subsFeed.isEmpty() && subscriptions.isNotEmpty()) {
@@ -330,17 +369,42 @@ private fun YtFlossAppRoot(
                         isCheckingUpdate = isCheckingUpdate,
                         onBack = { subRoute = SubRoute.None },
                         onThemeSelected = viewModel::setTheme,
+                        onStartTabSelected = viewModel::setDefaultStartTab,
+                        onContentCountrySelected = viewModel::setContentCountry,
+                        onHideShortsTabChanged = viewModel::setHideShortsTab,
+                        onHideMusicTabChanged = viewModel::setHideMusicTab,
+                        onFilterShortsFromFeedsChanged = viewModel::setFilterShortsFromFeeds,
+                        onShowContinueWatchingChanged = viewModel::setShowContinueWatching,
+                        onCompactFeedCardsChanged = viewModel::setCompactFeedCards,
+                        onHideCommentsChanged = viewModel::setHideComments,
+                        onHideRelatedVideosChanged = viewModel::setHideRelatedVideos,
                         onStreamEngineSelected = viewModel::setStreamEngine,
                         onDownloadEngineSelected = viewModel::setDownloadEngine,
                         onPreferredQualitySelected = viewModel::setPreferredQuality,
+                        onMobileQualitySelected = viewModel::setMobileQuality,
+                        onWifiOnlyDownloadsChanged = viewModel::setWifiOnlyDownloads,
                         onEmbedSubsChanged = viewModel::setEmbedSubtitles,
+                        onDownloadEmbedThumbChanged = viewModel::setDownloadEmbedThumbnail,
+                        onDownloadIncludeChannelChanged = viewModel::setDownloadIncludeChannel,
+                        onYtDlpCustomArgsSaved = viewModel::setYtDlpCustomArgs,
                         onBackgroundPlaybackChanged = viewModel::setBackgroundPlayback,
                         onAutoPlayNextChanged = viewModel::setAutoPlayNext,
+                        onAutoResumeChanged = viewModel::setAutoResumeEnabled,
+                        onSkipSilenceChanged = viewModel::setSkipSilenceEnabled,
+                        onDefaultSpeedSelected = viewModel::setDefaultPlaybackSpeed,
+                        onSeekStepSelected = viewModel::setSeekStepSeconds,
+                        onDoubleTapSeekChanged = viewModel::setEnableDoubleTapSeek,
+                        onSwipeGesturesChanged = viewModel::setEnableSwipeGestures,
                         onSponsorBlockChanged = viewModel::setSponsorBlockEnabled,
+                        onSponsorBlockBaseUrlSaved = viewModel::setSponsorBlockBaseUrl,
                         onSponsorActionModeChanged = viewModel::setSponsorActionMode,
                         onSponsorIntroActionChanged = viewModel::setSponsorIntroAction,
+                        onSponsorFillerActionChanged = viewModel::setSponsorFillerAction,
                         onRydChanged = viewModel::setRydEnabled,
                         onDeArrowChanged = viewModel::setDeArrowEnabled,
+                        onPauseWatchHistoryChanged = viewModel::setPauseWatchHistory,
+                        onPauseSearchHistoryChanged = viewModel::setPauseSearchHistory,
+                        onBlockedKeywordsSaved = viewModel::setBlockedKeywords,
                         onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
                         onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
                         onImportNewPipeSubs = { importSubsLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -349,6 +413,9 @@ private fun YtFlossAppRoot(
                         onExportFullBackup = { exportFullBackupLauncher.launch("yt-floss-full-backup.json") },
                         onUpdateYtDlp = viewModel::updateYtDlp,
                         onClearHistory = viewModel::clearHistory,
+                        onClearSearchHistory = viewModel::clearSearchHistory,
+                        onClearCaches = viewModel::clearAllCaches,
+                        onResetDefaults = viewModel::resetAllSettings,
                     )
 
                     SubRoute.History -> BucketListScreen(
@@ -430,9 +497,11 @@ private fun YtFlossAppRoot(
 
                     SubRoute.None -> when (activeTab) {
                         BottomTab.HOME -> HomeScreen(
-                            videos = homeState.items,
+                            videos = filteredHomeVideos,
                             continueWatching = continueWatching,
                             deArrowOverrides = deArrowOverrides,
+                            showContinueWatching = settings.showContinueWatching,
+                            compactFeedCards = settings.compactFeedCards,
                             selectedCategory = homeState.selectedCategory,
                             isLoading = homeState.isLoading,
                             errorMessage = homeState.errorMessage,
@@ -481,7 +550,7 @@ private fun YtFlossAppRoot(
 
                         BottomTab.SUBS -> SubscriptionsScreen(
                             subscriptions = subscriptions,
-                            feedVideos = subsFeed,
+                            feedVideos = filteredSubsVideos,
                             deArrowOverrides = deArrowOverrides,
                             selectedChannelFilter = subsFilter,
                             isLoading = subsLoading,
@@ -542,6 +611,13 @@ private fun YtFlossAppRoot(
                 sponsorSegments = playerState.sponsorSegments,
                 pendingManualSkip = playerState.pendingManualSkip,
                 rydDislikeCount = playerState.rydDislikeCount,
+                seekStepSeconds = settings.seekStepSeconds,
+                enableDoubleTapSeek = settings.enableDoubleTapSeek,
+                enableSwipeGestures = settings.enableSwipeGestures,
+                hideComments = settings.hideComments,
+                hideRelatedVideos = settings.hideRelatedVideos,
+                loopVideo = loopVideo,
+                sleepTimerLabel = sleepTimerLabel,
                 comments = playerState.comments,
                 isLoadingComments = playerState.isLoadingComments,
                 onBack = viewModel::collapsePlayer,
@@ -550,6 +626,9 @@ private fun YtFlossAppRoot(
                 onSelectSubtitle = viewModel::selectSubtitle,
                 onSkipPendingSponsor = viewModel::skipPendingSponsor,
                 onSwitchEngine = { eng -> viewModel.playVideo(activeVideo, expand = true, overrideEngine = eng) },
+                onToggleLoop = viewModel::toggleLoopVideo,
+                onSetSleepTimer = viewModel::setSleepTimerMinutes,
+                onSetSleepEndOfMedia = viewModel::setSleepTimerEndOfMedia,
                 onToggleLike = {
                     val bucket = if (activeVideo.isMusic) MediaRepository.BUCKET_LIKED_MUSIC else MediaRepository.BUCKET_LIKED_VIDEO
                     viewModel.toggleSaved(activeVideo, bucket, "Added to liked", "Removed like")

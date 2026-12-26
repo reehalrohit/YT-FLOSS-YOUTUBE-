@@ -1,0 +1,80 @@
+package io.github.ytfloss.data.model
+
+import java.util.Locale
+
+object UserControlHelpers {
+
+    fun parseBlockedKeywords(raw: String): List<String> {
+        return raw.split(",", "\n", ";")
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun filterFeedVideos(
+        videos: List<VideoItem>,
+        hideShorts: Boolean,
+        blockedKeywordsRaw: String,
+    ): List<VideoItem> {
+        val keywords = parseBlockedKeywords(blockedKeywordsRaw)
+        return videos.filter { video ->
+            if (hideShorts && video.isShort) return@filter false
+            if (keywords.isNotEmpty()) {
+                val haystack = "${video.title} ${video.channelName}".lowercase(Locale.ROOT)
+                if (keywords.any { kw -> haystack.contains(kw) }) return@filter false
+            }
+            true
+        }
+    }
+
+    /**
+     * Splits user-entered yt-dlp CLI arguments safely (handling simple quoted strings).
+     */
+    fun parseCustomArgs(rawArgs: String): List<String> {
+        if (rawArgs.isBlank()) return emptyList()
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuote: Char? = null
+        for (ch in rawArgs.trim()) {
+            when {
+                inQuote != null -> {
+                    if (ch == inQuote) inQuote = null else current.append(ch)
+                }
+                ch == '"' || ch == '\'' -> inQuote = ch
+                ch.isWhitespace() -> {
+                    if (current.isNotEmpty()) {
+                        result.add(current.toString())
+                        current.clear()
+                    }
+                }
+                else -> current.append(ch)
+            }
+        }
+        if (current.isNotEmpty()) result.add(current.toString())
+        return result
+    }
+
+    fun sanitizeBaseUrl(raw: String, fallback: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isBlank()) return fallback
+        return if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+    }
+
+    fun resolveNetworkAwareHeight(
+        isMetered: Boolean,
+        wifiHeight: Int,
+        mobileHeight: Int,
+    ): Int = if (isMetered) mobileHeight else wifiHeight
+
+    fun formatSleepCountdown(remainingMs: Long): String {
+        if (remainingMs <= 0L) return ""
+        val totalSec = (remainingMs / 1000L).coerceAtLeast(0L)
+        val mins = totalSec / 60
+        val secs = totalSec % 60
+        return String.format(Locale.US, "%d:%02d", mins, secs)
+    }
+}

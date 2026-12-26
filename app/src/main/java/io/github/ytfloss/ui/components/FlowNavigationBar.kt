@@ -61,6 +61,7 @@ enum class BottomTab(
 @Composable
 fun FlowBottomNavigationBar(
     currentRoute: String,
+    visibleTabs: List<BottomTab> = BottomTab.entries,
     onSelect: (BottomTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -79,7 +80,7 @@ fun FlowBottomNavigationBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
-            BottomTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val selected = currentRoute == tab.route
                 Column(
                     modifier = Modifier
