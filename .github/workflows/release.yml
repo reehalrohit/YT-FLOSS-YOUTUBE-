@@ -91,6 +91,10 @@ jobs:
               fi
               TMP_ALIGNED="$RUNNER_TEMP/${abi}-aligned.apk"
               "$ZIPALIGN" -p -f 4 "$SRC" "$TMP_ALIGNED"
+              ALIGN_FLAG=""
+              if "$APKSIGNER" sign --help 2>&1 | grep -q -- "--alignment-preserved"; then
+                ALIGN_FLAG="--alignment-preserved"
+              fi
               "$APKSIGNER" sign \
                 --ks "$KEYSTORE_PATH" \
                 --ks-pass "pass:$KEYSTORE_PASSWORD" \
@@ -101,7 +105,8 @@ jobs:
                 --v2-signing-enabled true \
                 --v3-signing-enabled true \
                 --v4-signing-enabled false \
-                --min-sdk-version 24 \
+                --min-sdk-version 21 \
+                $ALIGN_FLAG \
                 --out "$OUT" \
                 "$TMP_ALIGNED"
               rm -f "$TMP_ALIGNED"
@@ -109,13 +114,23 @@ jobs:
               echo "=== Testing ZIP integrity of $OUT ==="
               unzip -tq "$OUT"
 
-              echo "=== Verifying signature of $OUT ==="
-              VERIFY_OUT="$("$APKSIGNER" verify --verbose --min-sdk-version 24 --print-certs "$OUT")"
+              echo "=== Checking V1 JAR entries in $OUT ==="
+              META_LIST="$(unzip -Z1 "$OUT" | grep '^META-INF/' || true)"
+              echo "$META_LIST"
+              echo "$META_LIST" | grep -q '^META-INF/MANIFEST\.MF$' || { echo "::error::Missing META-INF/MANIFEST.MF on $OUT"; exit 1; }
+              echo "$META_LIST" | grep -q '^META-INF/CERT\.SF$' || { echo "::error::Missing META-INF/CERT.SF on $OUT"; exit 1; }
+              echo "$META_LIST" | grep -q '^META-INF/CERT\.\(RSA\|DSA\|EC\)$' || { echo "::error::Missing META-INF/CERT.* signature file on $OUT"; exit 1; }
+
+              echo "=== Verifying V1+V2+V3 signature of $OUT (min-sdk 21) ==="
+              VERIFY_OUT="$("$APKSIGNER" verify --verbose --min-sdk-version 21 --print-certs "$OUT")"
               echo "$VERIFY_OUT"
               echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" || { echo "::error::V1 signature missing on $OUT"; exit 1; }
               echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || { echo "::error::V2 signature missing on $OUT"; exit 1; }
               echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || { echo "::error::V3 signature missing on $OUT"; exit 1; }
               echo "$VERIFY_OUT" | grep -qi "$EXPECTED_CERT_SHA256" || { echo "::error::Unexpected signing certificate digest on $OUT"; exit 1; }
+
+              echo "=== Verifying Android 7.0+ signature of $OUT (min-sdk 24) ==="
+              "$APKSIGNER" verify --min-sdk-version 24 "$OUT"
               SIGNED_COUNT=$((SIGNED_COUNT + 1))
             fi
           done
