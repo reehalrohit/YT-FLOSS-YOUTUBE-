@@ -1,0 +1,218 @@
+package io.github.ytfloss.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.ytfloss.data.model.VideoItem
+import io.github.ytfloss.ui.components.ContinueWatchingCard
+import io.github.ytfloss.ui.components.EmptyStatePanel
+import io.github.ytfloss.ui.components.FlowBrandTopBar
+import io.github.ytfloss.ui.components.FlowFilterChipRow
+import io.github.ytfloss.ui.components.LoadingShimmerCard
+import io.github.ytfloss.ui.components.VideoFeedCard
+
+private val HOME_CHIPS = listOf(
+    "All",
+    "Tech",
+    "AI",
+    "Music",
+    "Gaming",
+    "Science",
+    "Podcasts",
+    "Documentaries",
+    "Linux",
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    videos: List<VideoItem>,
+    continueWatching: List<Pair<VideoItem, Long>>,
+    selectedCategory: String,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onCategorySelected: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onVideoClick: (VideoItem) -> Unit,
+    onChannelClick: (String) -> Unit,
+    onWatchLaterClick: (VideoItem) -> Unit,
+    onDownloadClick: (VideoItem) -> Unit,
+    onDismissContinueWatching: (String) -> Unit,
+    onHistoryClick: () -> Unit,
+    onSearchClick: () -> Unit,
+    onDownloadsClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        FlowBrandTopBar(
+            onSearchClick = onSearchClick,
+            onDownloadsClick = onDownloadsClick,
+            onSettingsClick = onSettingsClick,
+        )
+
+        FlowFilterChipRow(
+            chips = HOME_CHIPS,
+            selectedChip = selectedCategory,
+            onChipSelected = onCategorySelected,
+        )
+
+        PullToRefreshBox(
+            isRefreshing = isLoading && videos.isNotEmpty(),
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f),
+        ) {
+            when {
+                isLoading && videos.isEmpty() -> {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(4) { LoadingShimmerCard() }
+                    }
+                }
+
+                errorMessage != null && videos.isEmpty() -> {
+                    EmptyStatePanel(
+                        title = "Couldn't load feed",
+                        subtitle = errorMessage,
+                        action = {
+                            Button(onClick = onRefresh) {
+                                Text("Retry")
+                            }
+                        },
+                    )
+                }
+
+                videos.isEmpty() -> {
+                    EmptyStatePanel(
+                        title = "No videos yet",
+                        subtitle = "Pull down to refresh or search for something new.",
+                        action = {
+                            Button(onClick = onRefresh) {
+                                Text("Refresh")
+                            }
+                        },
+                    )
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        val firstVideo = videos.firstOrNull()
+                        if (firstVideo != null) {
+                            item(key = "hero_${firstVideo.id}") {
+                                VideoFeedCard(
+                                    video = firstVideo,
+                                    onClick = { onVideoClick(firstVideo) },
+                                    onChannelClick = if (firstVideo.channelUrl.isNotBlank()) {
+                                        { onChannelClick(firstVideo.channelUrl) }
+                                    } else null,
+                                    onWatchLaterClick = { onWatchLaterClick(firstVideo) },
+                                    onDownloadClick = { onDownloadClick(firstVideo) },
+                                )
+                            }
+                        }
+
+                        if (continueWatching.isNotEmpty()) {
+                            item(key = "continue_watching_shelf") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onHistoryClick)
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.size(22.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.background,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = "Continue Watching",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Outlined.ChevronRight,
+                                            contentDescription = "See all history",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(continueWatching, key = { it.first.id }) { (vid, posMs) ->
+                                            ContinueWatchingCard(
+                                                video = vid,
+                                                positionMs = posMs,
+                                                onClick = { onVideoClick(vid) },
+                                                onDismiss = { onDismissContinueWatching(vid.id) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(videos.drop(1), key = { it.id }) { video ->
+                            VideoFeedCard(
+                                video = video,
+                                onClick = { onVideoClick(video) },
+                                onChannelClick = if (video.channelUrl.isNotBlank()) {
+                                    { onChannelClick(video.channelUrl) }
+                                } else null,
+                                onWatchLaterClick = { onWatchLaterClick(video) },
+                                onDownloadClick = { onDownloadClick(video) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
