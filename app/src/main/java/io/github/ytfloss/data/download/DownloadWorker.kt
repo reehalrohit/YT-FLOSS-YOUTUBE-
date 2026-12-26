@@ -60,6 +60,7 @@ class DownloadWorker(
         dao.updateState(taskId, DownloadStatus.RUNNING.name, 0.02f, -1L, null, null)
 
         return try {
+            var lastDbWriteMs = 0L
             val result = when (engine) {
                 DownloadEngine.YTDLP -> app.ytDlpEngine.download(
                     processId = taskId,
@@ -72,15 +73,20 @@ class DownloadWorker(
                     channelName = channelName,
                     customArgs = customArgs,
                 ) { progress, eta ->
+                    val now = System.currentTimeMillis()
+                    if (progress < 0.99f && (now - lastDbWriteMs) < 450L) return@download
+                    lastDbWriteMs = now
                     val pct = (progress * 100).toInt().coerceIn(0, 100)
                     notifyProgress(notificationId, title, pct, Formatters.formatEta(eta))
-                    // Best-effort DB update on coroutine
                     kotlinx.coroutines.runBlocking {
                         dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, eta, null, null)
                     }
                 }
 
                 DownloadEngine.NEWPIPE -> downloadViaNewPipe(url, title, mode, qualityLabel) { progress ->
+                    val now = System.currentTimeMillis()
+                    if (progress < 0.99f && (now - lastDbWriteMs) < 450L) return@downloadViaNewPipe
+                    lastDbWriteMs = now
                     val pct = (progress * 100).toInt().coerceIn(0, 100)
                     notifyProgress(notificationId, title, pct, "")
                     kotlinx.coroutines.runBlocking {
@@ -117,10 +123,10 @@ class DownloadWorker(
             val details = app.newPipeEngine.getStreamDetails(url)
             val maxHeight = qualityLabel.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 720
             val stream = if (mode == DownloadMode.AUDIO) {
-                details.audioStreams.maxByOrNull { it.bitrateKbps }
-                    ?: error("No audio stream found by NewPipe")
+                details.audioStreams.filter { !it.isHls && !it.isDash }.maxByOrNull { it.bitrateKbps }
+                    ?: error("No direct audio stream found by NewPipe; try yt-dlp")
             } else {
-                val muxed = details.videoStreams.filter { !it.isVideoOnly }
+                val muxed = details.videoStreams.filter { !it.isVideoOnly && !it.isHls && !it.isDash }
                 muxed.filter { it.height in 1..maxHeight }.maxByOrNull { it.height }
                     ?: muxed.maxByOrNull { it.height }
                     ?: error("No muxed video stream found; try yt-dlp + FFmpeg for adaptive HD merging")
@@ -133,7 +139,7 @@ class DownloadWorker(
 
             val ext = stream.format.lowercase().ifBlank { if (mode == DownloadMode.AUDIO) "m4a" else "mp4" }
             val outFile = File(dir, "${Formatters.sanitizeFileName(title)}.$ext")
-            val client = OkHttpNewPipeDownloader.defaultClient()
+            val client = OkHttpNewPipeDownloader.sharedPlaybackClient
             val req = Request.Builder()
                 .url(stream.url)
                 .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
@@ -147,13 +153,13 @@ class DownloadWorker(
                 var lastReport = 0L
                 body.byteStream().use { input ->
                     FileOutputStream(outFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
+                        val buffer = ByteArray(32 * 1024)
                         var read: Int
                         while (input.read(buffer).also { read = it } != -1) {
                             if (isStopped) throw CancellationException()
                             output.write(buffer, 0, read)
                             downloaded += read
-                            if (total > 0 && (downloaded - lastReport > 128 * 1024 || downloaded == total)) {
+                            if (total > 0 && (downloaded - lastReport > 256 * 1024 || downloaded == total)) {
                                 lastReport = downloaded
                                 onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
                             }

@@ -87,11 +87,12 @@ fun MusicScreen(
             }
 
             else -> {
+                val uniqueTracks = androidx.compose.runtime.remember(tracks) { tracks.distinctBy { it.id } }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 18.dp),
                 ) {
-                    if (tracks.isNotEmpty()) {
+                    if (uniqueTracks.isNotEmpty()) {
                         item(key = "quick_picks_header") {
                             Text(
                                 text = "Quick picks",
@@ -105,7 +106,7 @@ fun MusicScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(tracks.take(8), key = { "card_${it.id}" }) { track ->
+                                items(uniqueTracks.take(8), key = { "card_${it.id}" }) { track ->
                                     Column(
                                         modifier = Modifier
                                             .width(142.dp)
@@ -169,7 +170,7 @@ fun MusicScreen(
                         )
                     }
 
-                    items(tracks, key = { "row_${it.id}" }) { track ->
+                    items(uniqueTracks, key = { "row_${it.id}" }) { track ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

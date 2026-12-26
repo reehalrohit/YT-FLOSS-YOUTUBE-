@@ -17,7 +17,7 @@ data class ReleaseInfo(
 )
 
 class UpdateChecker(
-    private val client: OkHttpClient = OkHttpNewPipeDownloader.defaultClient(),
+    private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 

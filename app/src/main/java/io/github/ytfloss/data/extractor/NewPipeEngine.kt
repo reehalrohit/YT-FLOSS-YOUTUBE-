@@ -22,6 +22,7 @@ import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
@@ -41,7 +42,7 @@ class NewPipeEngine {
             if (!initialized) {
                 val localization = Localization.fromLocale(Locale.getDefault())
                 val country = ContentCountry(countryCode.uppercase(Locale.ROOT))
-                NewPipe.init(OkHttpNewPipeDownloader(), localization, country)
+                NewPipe.init(OkHttpNewPipeDownloader.sharedDownloader, localization, country)
                 initialized = true
             }
         }
@@ -51,7 +52,7 @@ class NewPipeEngine {
         val normalized = countryCode.trim().uppercase(Locale.ROOT).ifBlank { "IN" }
         synchronized(this) {
             val localization = Localization.fromLocale(Locale.getDefault())
-            NewPipe.init(OkHttpNewPipeDownloader(), localization, ContentCountry(normalized))
+            NewPipe.init(OkHttpNewPipeDownloader.sharedDownloader, localization, ContentCountry(normalized))
             initialized = true
         }
     }
@@ -107,9 +108,15 @@ class NewPipeEngine {
     suspend fun getStreamDetails(url: String): StreamDetails = withContext(Dispatchers.IO) {
         ensureInitialized()
         val info = StreamInfo.getInfo(youtubeService, url)
-        val muxed = info.videoStreams.map { it.toStreamOption(isVideoOnly = false) }
-        val videoOnly = info.videoOnlyStreams.map { it.toStreamOption(isVideoOnly = true) }
-        val audio = info.audioStreams.map { it.toStreamOption() }
+        val muxed = info.videoStreams
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .map { it.toStreamOption(isVideoOnly = false) }
+        val videoOnly = info.videoOnlyStreams
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .map { it.toStreamOption(isVideoOnly = true) }
+        val audio = info.audioStreams
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .map { it.toStreamOption() }
         val subtitles = info.subtitles.mapNotNull { it.toSubtitleOption() }
         val related = info.relatedItems
             .filterIsInstance<StreamInfoItem>()
@@ -121,6 +128,15 @@ class NewPipeEngine {
                 thumbnailUrl = it.previewUrl,
             )
         }
+        val allVideo = (muxed + videoOnly).sortedByDescending { it.height }
+        val allAudio = audio.sortedByDescending { it.bitrateKbps }
+        val hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() }
+            ?: allVideo.firstOrNull { it.isHls }?.url
+            ?: allAudio.firstOrNull { it.isHls }?.url
+        val dashUrl = info.dashMpdUrl?.takeIf { it.isNotBlank() }
+            ?: allVideo.firstOrNull { it.isDash }?.url
+            ?: allAudio.firstOrNull { it.isDash }?.url
+        val isLive = isLiveStreamType(info.streamType)
         val videoId = Formatters.extractVideoId(info.url) ?: info.id.orEmpty()
         StreamDetails(
             id = videoId,
@@ -136,12 +152,12 @@ class NewPipeEngine {
             likeCount = info.likeCount,
             dislikeCount = info.dislikeCount,
             uploadedText = info.textualUploadDate.orEmpty(),
-            durationSeconds = info.duration,
-            isLive = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM,
-            hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
-            dashUrl = info.dashMpdUrl?.takeIf { it.isNotBlank() },
-            videoStreams = (muxed + videoOnly).sortedByDescending { it.height },
-            audioStreams = audio.sortedByDescending { it.bitrateKbps },
+            durationSeconds = if (isLive && info.duration < 0L) 0L else info.duration,
+            isLive = isLive,
+            hlsUrl = hlsUrl,
+            dashUrl = dashUrl,
+            videoStreams = allVideo,
+            audioStreams = allAudio,
             subtitles = subtitles,
             relatedVideos = related,
             chapters = chapters,
@@ -213,7 +229,7 @@ class NewPipeEngine {
             durationSeconds = duration,
             viewCount = viewCount,
             uploadedText = textualUploadDate.orEmpty(),
-            isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM,
+            isLive = isLiveStreamType(streamType),
             isShort = forceShort || isShortFormContent || (duration in 1..60),
             isMusic = forceMusic,
             description = shortDescription.orEmpty(),
@@ -224,19 +240,34 @@ class NewPipeEngine {
         val h = if (height > 0) height else runCatching { getResolution() }.getOrNull()
             ?.replace(Regex("[^0-9]"), "")?.toIntOrNull() ?: 0
         val label = if (h > 0) "${h}p" else "Video"
+        val isHls = deliveryMethod == DeliveryMethod.HLS ||
+            StreamDetails.inferStreamMimeType(content) == StreamDetails.MIME_HLS
+        val isDash = deliveryMethod == DeliveryMethod.DASH ||
+            StreamDetails.inferStreamMimeType(content) == StreamDetails.MIME_DASH
         return StreamOption(
             url = content,
-            qualityLabel = if (isVideoOnly) "$label (adaptive)" else label,
-            format = format?.suffix?.uppercase(Locale.ROOT) ?: "MP4",
+            qualityLabel = when {
+                isHls -> if (h > 0) "$label (HLS)" else "HLS"
+                isDash -> if (h > 0) "$label (DASH)" else "DASH"
+                isVideoOnly -> "$label (adaptive)"
+                else -> label
+            },
+            format = format?.suffix?.uppercase(Locale.ROOT) ?: if (isHls) "HLS" else "MP4",
             height = h,
             isVideoOnly = isVideoOnly,
             isAudioOnly = false,
             sourceEngine = StreamEngine.NEWPIPE,
+            isHls = isHls,
+            isDash = isDash,
         )
     }
 
     private fun AudioStream.toStreamOption(): StreamOption {
         val kbps = averageBitrate.coerceAtLeast(bitrate / 1000)
+        val isHls = deliveryMethod == DeliveryMethod.HLS ||
+            StreamDetails.inferStreamMimeType(content) == StreamDetails.MIME_HLS
+        val isDash = deliveryMethod == DeliveryMethod.DASH ||
+            StreamDetails.inferStreamMimeType(content) == StreamDetails.MIME_DASH
         return StreamOption(
             url = content,
             qualityLabel = if (kbps > 0) "${kbps} kbps" else "Audio",
@@ -245,8 +276,16 @@ class NewPipeEngine {
             isVideoOnly = false,
             isAudioOnly = true,
             sourceEngine = StreamEngine.NEWPIPE,
+            isHls = isHls,
+            isDash = isDash,
         )
     }
+
+    private fun isLiveStreamType(type: StreamType?): Boolean =
+        type == StreamType.LIVE_STREAM ||
+            type == StreamType.AUDIO_LIVE_STREAM ||
+            type == StreamType.POST_LIVE_STREAM ||
+            type == StreamType.POST_LIVE_AUDIO_STREAM
 
     private fun SubtitlesStream.toSubtitleOption(): SubtitleOption? {
         val url = content.takeIf { it.isNotBlank() } ?: return null

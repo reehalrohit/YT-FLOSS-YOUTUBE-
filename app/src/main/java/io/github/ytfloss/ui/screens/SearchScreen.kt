@@ -244,9 +244,12 @@ fun SearchScreen(
                 }
             }
 
-            else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
-                items(results, key = { it.id }) { video ->
-                    CompactVideoRow(video = video, onClick = { onVideoClick(video) }, onDownloadClick = { onDownloadClick(video) })
+            else -> {
+                val uniqueResults = remember(results) { results.distinctBy { it.id } }
+                LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    items(uniqueResults, key = { it.id }) { video ->
+                        CompactVideoRow(video = video, onClick = { onVideoClick(video) }, onDownloadClick = { onDownloadClick(video) })
+                    }
                 }
             }
         }

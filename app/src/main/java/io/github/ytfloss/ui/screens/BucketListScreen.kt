@@ -61,11 +61,12 @@ fun BucketListScreen(
                 subtitle = emptySubtitle,
             )
         } else {
+            val uniqueVideos = androidx.compose.runtime.remember(videos) { videos.distinctBy { it.id } }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
-                items(videos, key = { it.id }) { video ->
+                items(uniqueVideos, key = { it.id }) { video ->
                     CompactVideoRow(
                         video = video,
                         onClick = { onVideoClick(video) },

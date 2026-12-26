@@ -127,11 +127,12 @@ fun HomeScreen(
                 }
 
                 else -> {
+                    val uniqueVideos = androidx.compose.runtime.remember(videos) { videos.distinctBy { it.id } }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
                     ) {
-                        val firstRaw = videos.firstOrNull()
+                        val firstRaw = uniqueVideos.firstOrNull()
                         if (firstRaw != null) {
                             val ov = deArrowOverrides[firstRaw.id]
                             val firstVideo = if (ov != null) {
@@ -217,7 +218,7 @@ fun HomeScreen(
                             }
                         }
 
-                        items(videos.drop(1), key = { it.id }) { raw ->
+                        items(uniqueVideos.drop(1), key = { it.id }) { raw ->
                             val ov = deArrowOverrides[raw.id]
                             val video = if (ov != null) {
                                 raw.copy(title = ov.title ?: raw.title, thumbnailUrl = ov.thumbnailUrl ?: raw.thumbnailUrl)

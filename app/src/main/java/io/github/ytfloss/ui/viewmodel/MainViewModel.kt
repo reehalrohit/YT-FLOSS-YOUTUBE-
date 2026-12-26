@@ -14,13 +14,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.YtFlossApplication
 import io.github.ytfloss.data.community.DeArrowOverride
@@ -33,7 +30,6 @@ import io.github.ytfloss.data.community.TasteProfileSummary
 import io.github.ytfloss.data.db.PlaylistEntity
 import io.github.ytfloss.data.db.SubscriptionEntity
 import io.github.ytfloss.data.extractor.MediaRepository
-import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
 import io.github.ytfloss.data.model.ChannelItem
 import io.github.ytfloss.data.model.CommentItem
 import io.github.ytfloss.data.model.DownloadEngine
@@ -50,6 +46,7 @@ import io.github.ytfloss.data.playback.PlaybackService
 import io.github.ytfloss.data.playback.SharedPlayerHolder
 import io.github.ytfloss.data.preferences.UserSettings
 import io.github.ytfloss.util.Formatters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -60,10 +57,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class FeedState(
     val items: List<VideoItem> = emptyList(),
@@ -81,6 +80,19 @@ data class SearchState(
     val errorMessage: String? = null,
 )
 
+/**
+ * Isolated high-frequency playback progress state so ticking positionMs
+ * never recomposes the entire Compose root tree.
+ */
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val progress: Float = 0f,
+    val bufferedProgress: Float = 0f,
+    val pendingManualSkip: SponsorSegment? = null,
+    val isAtLiveEdge: Boolean = true,
+)
+
 data class PlayerState(
     val video: VideoItem? = null,
     val details: StreamDetails? = null,
@@ -93,10 +105,6 @@ data class PlayerState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val isLoading: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val progress: Float = 0f,
-    val bufferedProgress: Float = 0f,
     val errorMessage: String? = null,
     val comments: List<CommentItem> = emptyList(),
     val isLoadingComments: Boolean = false,
@@ -104,7 +112,6 @@ data class PlayerState(
     val isWatchLater: Boolean = false,
     val isSubscribed: Boolean = false,
     val sponsorSegments: List<SponsorSegment> = emptyList(),
-    val pendingManualSkip: SponsorSegment? = null,
     val rydDislikeCount: Long = -1L,
     val lyrics: LyricsResult? = null,
     val isLoadingLyrics: Boolean = false,
@@ -131,11 +138,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val communityApis = app.communityApis
     private val lrclibClient = app.lrclibClient
     private val updateChecker = app.updateChecker
-    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(OkHttpNewPipeDownloader.defaultClient())
-        .setUserAgent(OkHttpNewPipeDownloader.USER_AGENT)
 
     private var lastSkippedSegmentUuid: String? = null
     private var suggestionJob: Job? = null
+    private var playVideoJob: Job? = null
+    private var channelLoadJob: Job? = null
+    private var lastWatchPositionSavedMs: Long = 0L
+    private var lastAutoFallbackVideoId: String? = null
+    private var triedAltManifestForVideoId: String? = null
 
     val exoPlayer: ExoPlayer = SharedPlayerHolder.getOrCreate(application)
 
@@ -192,11 +202,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         subscriptions,
     ) { hist, liked, subs ->
         LocalRecommendationEngine.buildTasteProfile(hist, liked, subs)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        TasteProfileSummary(emptyList(), emptyList(), 0),
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            TasteProfileSummary(emptyList(), emptyList(), 0),
+        )
 
     private val _homeState = MutableStateFlow(FeedState())
     val homeState: StateFlow<FeedState> = _homeState.asStateFlow()
@@ -219,6 +230,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _playerState = MutableStateFlow(PlayerState())
     val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
+
+    private val _playbackProgress = MutableStateFlow(PlaybackProgress())
+    val playbackProgress: StateFlow<PlaybackProgress> = _playbackProgress.asStateFlow()
 
     private val _queueState = MutableStateFlow(MusicQueueState())
     val queueState: StateFlow<MusicQueueState> = _queueState.asStateFlow()
@@ -268,14 +282,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var playlistVideosJob: Job? = null
     private var playerFlagsJob: Job? = null
+    private var shortsLoadedOnce = false
+    private var musicLoadedOnce = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _playerState.update { it.copy(isPlaying = isPlaying) }
+            if (!isPlaying) {
+                persistCurrentWatchPositionIfNeeded(force = true)
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            _playerState.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
+            _playerState.update {
+                it.copy(isBuffering = playbackState == Player.STATE_BUFFERING)
+            }
             if (playbackState == Player.STATE_ENDED) {
                 if (_sleepAtEndOfMedia.value) {
                     _sleepAtEndOfMedia.value = false
@@ -283,19 +304,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _toastMessage.value = "Sleep timer paused playback"
                     return
                 }
-                if (_loopVideo.value) {
+                if (_loopVideo.value && !isCurrentVideoLive()) {
                     exoPlayer.seekTo(0L)
                     exoPlayer.playWhenReady = true
                     return
                 }
                 val q = _queueState.value
                 when {
-                    q.repeatMode == RepeatMode.ONE -> {
+                    q.repeatMode == RepeatMode.ONE && !isCurrentVideoLive() -> {
                         exoPlayer.seekTo(0L)
                         exoPlayer.playWhenReady = true
                     }
                     _playerState.value.isAudioMode && q.items.isNotEmpty() -> playNextInQueue()
-                    settings.value.autoPlayNext -> {
+                    settings.value.autoPlayNext && !isCurrentVideoLive() -> {
                         val next = _playerState.value.details?.relatedVideos?.firstOrNull()
                         if (next != null) {
                             playVideo(next, expand = _playerState.value.isExpanded)
@@ -304,23 +325,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val state = _playerState.value
+            val video = state.video
+            val details = state.details
+
+            // 1. Live stream fell behind DVR window → jump seamlessly back to the live edge
+            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                exoPlayer.seekToDefaultPosition()
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
+                _toastMessage.value = "Reconnected to live stream"
+                return
+            }
+
+            // 2. Alternate adaptive manifest fallback (HLS <-> DASH) before re-extracting
+            if (video != null && details != null && triedAltManifestForVideoId != video.id) {
+                val activeUrl = state.activeStreamUrl
+                val altUrl = when {
+                    !details.hlsUrl.isNullOrBlank() && activeUrl != details.hlsUrl -> details.hlsUrl
+                    !details.dashUrl.isNullOrBlank() && activeUrl != details.dashUrl -> details.dashUrl
+                    else -> null
+                }
+                if (!altUrl.isNullOrBlank()) {
+                    triedAltManifestForVideoId = video.id
+                    _playerState.update { it.copy(activeStreamUrl = altUrl, activeAudioUrl = null, errorMessage = null, isBuffering = true) }
+                    startExoPlayback(
+                        video = video,
+                        videoOrAudioUrl = altUrl,
+                        pairedAudioUrl = null,
+                        subtitle = state.activeSubtitle,
+                        isLive = isCurrentVideoLive(),
+                        seekToMs = 0L,
+                        hlsUrlHint = details.hlsUrl,
+                        dashUrlHint = details.dashUrl,
+                    )
+                    return
+                }
+            }
+
+            // 3. Automatic yt-dlp retry if NewPipe's URL failed to play
+            if (video != null &&
+                details?.resolvedBy == StreamEngine.NEWPIPE &&
+                lastAutoFallbackVideoId != video.id
+            ) {
+                lastAutoFallbackVideoId = video.id
+                _toastMessage.value = "Retrying stream via yt-dlp…"
+                playVideo(
+                    video = video,
+                    expand = state.isExpanded || state.isMusicExpanded,
+                    audioOnly = state.isAudioMode,
+                    overrideEngine = StreamEngine.YTDLP,
+                    bypassCache = true,
+                )
+                return
+            }
+
+            // 4. Surface a clear error instead of leaving a silent black frame
+            val msg = error.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: error.errorCodeName
+            _playerState.update {
+                it.copy(
+                    isLoading = false,
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "Playback failed: $msg",
+                )
+            }
+        }
     }
 
     init {
         exoPlayer.addListener(playerListener)
 
-        // Apply skipSilence & default country reactively when settings load/change
+        // Apply skipSilence reactively when settings load/change
         viewModelScope.launch {
             settings.collect { st ->
                 exoPlayer.skipSilenceEnabled = st.skipSilenceEnabled
             }
         }
 
-        // Periodic sync: progress bar, buffer bar, resume position, SponsorBlock, and Sleep Timer countdown
+        // Idle-aware periodic sync: only updates isolated PlaybackProgress flow while active,
+        // and throttles SQLite watch-position writes to every 10s (and skips live streams).
         viewModelScope.launch {
             while (isActive) {
                 val endMs = _sleepTimerEndMs.value
-                if (endMs > 0L) {
+                val hasTimer = endMs > 0L
+                if (hasTimer) {
                     val left = endMs - System.currentTimeMillis()
                     if (left <= 0L) {
                         _sleepTimerEndMs.value = 0L
@@ -334,20 +426,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val state = _playerState.value
                 val activeVideo = state.video
-                val dur = exoPlayer.duration.takeIf { it > 0L } ?: 0L
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                if (activeVideo != null) {
-                    val progress = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-                    val bufferedProgress = UserControlHelpers.computeBufferedProgress(bufferedPos, dur)
-                    var manualPrompt: SponsorSegment? = null
+                val isPlaying = exoPlayer.isPlaying
+                val isBuffering = state.isBuffering
 
-                    if (settings.value.sponsorBlockEnabled && state.sponsorSegments.isNotEmpty()) {
+                if (activeVideo != null && (isPlaying || isBuffering)) {
+                    val isLive = activeVideo.isLive || state.details?.isLive == true || exoPlayer.isCurrentMediaItemLive
+                    val dur = if (isLive) 0L else exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    val progress = if (!isLive && dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                    val bufferedProgress = if (isLive) 0f else UserControlHelpers.computeBufferedProgress(bufferedPos, dur)
+                    val atLiveEdge = if (isLive) {
+                        val liveOffset = exoPlayer.currentLiveOffset
+                        liveOffset == C.TIME_UNSET || liveOffset < 12_000L
+                    } else true
+
+                    var manualPrompt: SponsorSegment? = null
+                    if (!isLive && settings.value.sponsorBlockEnabled && state.sponsorSegments.isNotEmpty()) {
                         val hit = state.sponsorSegments.firstOrNull { pos in it.startMs..(it.endMs - 400L) }
                         if (hit != null) {
                             when (settings.value.actionForCategory(hit.category)) {
                                 SponsorAction.AUTO_SKIP -> {
-                                    if (exoPlayer.isPlaying && hit.uuid != lastSkippedSegmentUuid) {
+                                    if (isPlaying && hit.uuid != lastSkippedSegmentUuid) {
                                         lastSkippedSegmentUuid = hit.uuid
                                         exoPlayer.seekTo(hit.endMs)
                                         _toastMessage.value = "SponsorBlock: skipped ${hit.label}"
@@ -359,33 +459,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    _playerState.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            progress = progress,
-                            bufferedProgress = bufferedProgress,
-                            pendingManualSkip = manualPrompt,
-                        )
+                    val nextProgress = PlaybackProgress(
+                        positionMs = pos,
+                        durationMs = dur,
+                        progress = progress,
+                        bufferedProgress = bufferedProgress,
+                        pendingManualSkip = manualPrompt,
+                        isAtLiveEdge = atLiveEdge,
+                    )
+                    if (_playbackProgress.value != nextProgress) {
+                        _playbackProgress.value = nextProgress
                     }
 
-                    if (!settings.value.pauseWatchHistory && pos > 5000L && exoPlayer.isPlaying) {
-                        repo.updateWatchPosition(activeVideo.id, pos)
+                    if (!isLive && isPlaying) {
+                        persistCurrentWatchPositionIfNeeded(force = false)
                     }
+                    delay(500L)
+                } else {
+                    // Calmly idle when paused / stopped with no active player work
+                    delay(if (hasTimer) 1000L else 1200L)
                 }
-                delay(650L)
             }
         }
 
+        // Only load the Home feed eagerly on startup; Shorts and Music load lazily when opened
         loadHomeFeed("All")
-        loadShortsFeed()
-        loadMusicFeed("Trending")
 
         viewModelScope.launch {
-            delay(2500L)
+            delay(3500L)
             if (settings.value.autoCheckUpdates) {
                 checkForUpdates(silent = true)
             }
+        }
+    }
+
+    private fun isCurrentVideoLive(): Boolean {
+        val st = _playerState.value
+        return st.video?.isLive == true || st.details?.isLive == true || exoPlayer.isCurrentMediaItemLive
+    }
+
+    private fun persistCurrentWatchPositionIfNeeded(force: Boolean) {
+        if (settings.value.pauseWatchHistory || isCurrentVideoLive()) return
+        val activeVideo = _playerState.value.video ?: return
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (pos <= 5_000L) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastWatchPositionSavedMs) < 10_000L) return
+        lastWatchPositionSavedMs = now
+        viewModelScope.launch {
+            repo.updateWatchPosition(activeVideo.id, pos)
         }
     }
 
@@ -398,12 +520,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = repo.getHomeFeed(queryCat)
             result.onSuccess { rawList ->
                 val list = if (category == "For You") {
-                    LocalRecommendationEngine.rankVideos(
-                        candidates = rawList,
-                        history = history.value,
-                        likedVideos = likedVideos.value,
-                        subscriptions = subscriptions.value,
-                    )
+                    withContext(Dispatchers.Default) {
+                        LocalRecommendationEngine.rankVideos(
+                            candidates = rawList,
+                            history = history.value,
+                            likedVideos = likedVideos.value,
+                            subscriptions = subscriptions.value,
+                        )
+                    }
                 } else {
                     rawList
                 }
@@ -434,7 +558,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun ensureShortsLoaded() {
+        if (!shortsLoadedOnce && _shortsState.value.items.isEmpty() && !_shortsState.value.isLoading) {
+            loadShortsFeed()
+        }
+    }
+
     fun loadShortsFeed() {
+        shortsLoadedOnce = true
         viewModelScope.launch {
             _shortsState.update { it.copy(isLoading = true, errorMessage = null) }
             repo.getShortsFeed().onSuccess { list ->
@@ -445,7 +576,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun ensureMusicLoaded() {
+        if (!musicLoadedOnce && _musicState.value.items.isEmpty() && !_musicState.value.isLoading) {
+            loadMusicFeed(_musicState.value.selectedCategory)
+        }
+    }
+
     fun loadMusicFeed(mood: String = _musicState.value.selectedCategory) {
+        musicLoadedOnce = true
         viewModelScope.launch {
             _musicState.update { it.copy(selectedCategory = mood, isLoading = true, errorMessage = null) }
             val q = if (mood == "Trending") "top songs hits" else "$mood music"
@@ -542,9 +680,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioOnly: Boolean = false,
         overrideEngine: StreamEngine? = null,
         queueTracks: List<VideoItem>? = null,
+        bypassCache: Boolean = false,
     ) {
+        // Persist previous video's position before switching
+        persistCurrentWatchPositionIfNeeded(force = true)
+        playVideoJob?.cancel()
+        if (overrideEngine == null) {
+            lastAutoFallbackVideoId = null
+            triedAltManifestForVideoId = null
+        }
+
         startPlaybackService()
         lastSkippedSegmentUuid = null
+        lastWatchPositionSavedMs = 0L
 
         if (audioOnly && queueTracks != null && queueTracks.isNotEmpty()) {
             val idx = queueTracks.indexOfFirst { it.id == video.id }.coerceAtLeast(0)
@@ -559,6 +707,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        _playbackProgress.value = PlaybackProgress()
         _playerState.update {
             PlayerState(
                 video = video,
@@ -570,14 +719,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         observePlayerFlags(video)
 
-        // Parallel SponsorBlock, RYD, DeArrow, and Lyrics (for audio mode)
-        if (settings.value.sponsorBlockEnabled) {
+        // Parallel SponsorBlock (VOD only), RYD, DeArrow, and Lyrics (for audio mode)
+        if (!video.isLive && settings.value.sponsorBlockEnabled) {
             viewModelScope.launch {
                 val segs = communityApis.getSponsorSegments(
                     videoId = video.id,
                     baseUrl = settings.value.sponsorBlockBaseUrl,
                 )
-                if (segs.isNotEmpty() && _playerState.value.video?.id == video.id) {
+                if (segs.isNotEmpty() && _playerState.value.video?.id == video.id && !isCurrentVideoLive()) {
                     _playerState.update { it.copy(sponsorSegments = segs) }
                 }
             }
@@ -610,14 +759,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loadLyricsForTrack(video)
         }
 
-        viewModelScope.launch {
-            val savedPosMs = if (settings.value.autoResumeEnabled) repo.getSavedPositionMs(video.id) else 0L
+        playVideoJob = viewModelScope.launch {
+            val savedPosMs = if (!video.isLive && settings.value.autoResumeEnabled) repo.getSavedPositionMs(video.id) else 0L
             if (!settings.value.pauseWatchHistory) {
                 repo.recordWatch(video)
             }
             val engineToUse = overrideEngine ?: settings.value.streamEngine
-            val res = repo.resolveStream(video.url, engineToUse)
+            val res = repo.resolveStream(video.url, engineToUse, bypassCache = bypassCache)
+            if (_playerState.value.video?.id != video.id) return@launch
             res.onSuccess { details ->
+                val isLive = details.isLive || video.isLive
                 val targetHeight = UserControlHelpers.resolveNetworkAwareHeight(
                     isMetered = isMeteredNetwork(),
                     wifiHeight = settings.value.preferredQualityHeight,
@@ -643,7 +794,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     channelUrl = details.channelUrl.ifBlank { video.channelUrl },
                     channelAvatarUrl = details.channelAvatarUrl ?: video.channelAvatarUrl,
                     thumbnailUrl = details.thumbnailUrl ?: video.thumbnailUrl,
-                    durationSeconds = if (details.durationSeconds > 0L) details.durationSeconds else video.durationSeconds,
+                    durationSeconds = if (isLive) 0L else if (details.durationSeconds > 0L) details.durationSeconds else video.durationSeconds,
+                    isLive = isLive,
                 )
                 _playerState.update {
                     it.copy(
@@ -653,22 +805,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         activeAudioUrl = pairedAudioUrl,
                         isLoading = false,
                         errorMessage = null,
+                        sponsorSegments = if (isLive) emptyList() else it.sponsorSegments,
                     )
                 }
                 observePlayerFlags(enrichedVideo)
-                val durationMs = details.durationSeconds * 1000L
-                val resumeMs = if (!audioOnly && settings.value.autoResumeEnabled &&
+                val durationMs = if (isLive) 0L else details.durationSeconds * 1000L
+                val resumeMs = if (!isLive && !audioOnly && settings.value.autoResumeEnabled &&
                     savedPosMs > 5_000L && (durationMs <= 0L || savedPosMs < durationMs - 10_000L)
                 ) {
                     savedPosMs
                 } else 0L
-                exoPlayer.setPlaybackSpeed(settings.value.defaultPlaybackSpeed)
+
+                // Respect Wi-Fi/mobile quality cap for adaptive HLS/DASH live & VOD streams
+                SharedPlayerHolder.applyMaxVideoHeight(if (audioOnly) 0 else targetHeight)
+                exoPlayer.setPlaybackSpeed(if (isLive) 1.0f else settings.value.defaultPlaybackSpeed)
                 startExoPlayback(
                     video = enrichedVideo,
                     videoOrAudioUrl = primaryUrl,
                     pairedAudioUrl = pairedAudioUrl,
                     subtitle = null,
+                    isLive = isLive,
                     seekToMs = resumeMs,
+                    hlsUrlHint = details.hlsUrl,
+                    dashUrlHint = details.dashUrl,
                 )
                 if (resumeMs > 0L) {
                     _toastMessage.value = "Resumed from ${Formatters.formatDuration(resumeMs / 1000L)}"
@@ -690,7 +849,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         videoOrAudioUrl: String,
         pairedAudioUrl: String?,
         subtitle: SubtitleOption?,
+        isLive: Boolean = video.isLive,
         seekToMs: Long = 0L,
+        hlsUrlHint: String? = _playerState.value.details?.hlsUrl,
+        dashUrlHint: String? = _playerState.value.details?.dashUrl,
     ) {
         val metadata = MediaMetadata.Builder()
             .setTitle(video.title)
@@ -698,61 +860,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .setArtworkUri(video.thumbnailUrl?.let(Uri::parse))
             .build()
 
-        val mediaItemBuilder = MediaItem.Builder()
-            .setUri(videoOrAudioUrl)
-            .setMediaMetadata(metadata)
+        val source = SharedPlayerHolder.buildMediaSource(
+            primaryUrl = videoOrAudioUrl,
+            pairedAudioUrl = pairedAudioUrl,
+            subtitle = subtitle,
+            isLive = isLive,
+            metadata = metadata,
+            hlsUrlHint = hlsUrlHint,
+            dashUrlHint = dashUrlHint,
+        )
 
-        if (subtitle != null) {
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
-                .setMimeType(subtitle.mimeType)
-                .setLanguage(subtitle.languageCode)
-                .setLabel(subtitle.languageName)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
-        }
-
-        val primaryItem = mediaItemBuilder.build()
-
-        if (!pairedAudioUrl.isNullOrBlank()) {
-            val videoSource = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
-                .createMediaSource(primaryItem)
-            val audioSource = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(pairedAudioUrl))
-            val merged = MergingMediaSource(videoSource, audioSource)
-            exoPlayer.setMediaSource(merged)
-        } else {
-            val source = DefaultMediaSourceFactory(okHttpDataSourceFactory).createMediaSource(primaryItem)
-            exoPlayer.setMediaSource(source)
-        }
-
+        exoPlayer.setMediaSource(source)
         exoPlayer.prepare()
-        if (seekToMs > 0L) exoPlayer.seekTo(seekToMs)
+        if (!isLive && seekToMs > 0L) exoPlayer.seekTo(seekToMs)
         exoPlayer.playWhenReady = true
     }
 
     fun selectStreamQuality(videoOrAudioUrl: String, pairedAudioUrl: String? = null) {
-        val video = _playerState.value.video ?: return
-        val pos = exoPlayer.currentPosition
-        _playerState.update { it.copy(activeStreamUrl = videoOrAudioUrl, activeAudioUrl = pairedAudioUrl) }
-        startExoPlayback(video, videoOrAudioUrl, pairedAudioUrl, _playerState.value.activeSubtitle, seekToMs = pos)
+        val state = _playerState.value
+        val video = state.video ?: return
+        val isLive = isCurrentVideoLive()
+        val pos = if (isLive) 0L else exoPlayer.currentPosition
+        // Clear adaptive height cap when the user explicitly selects a quality/manifest
+        SharedPlayerHolder.applyMaxVideoHeight(0)
+        _playerState.update { it.copy(activeStreamUrl = videoOrAudioUrl, activeAudioUrl = pairedAudioUrl, errorMessage = null) }
+        startExoPlayback(
+            video = video,
+            videoOrAudioUrl = videoOrAudioUrl,
+            pairedAudioUrl = pairedAudioUrl,
+            subtitle = state.activeSubtitle,
+            isLive = isLive,
+            seekToMs = pos,
+            hlsUrlHint = state.details?.hlsUrl,
+            dashUrlHint = state.details?.dashUrl,
+        )
     }
 
     fun selectSubtitle(subtitle: SubtitleOption?) {
         val state = _playerState.value
         val video = state.video ?: return
         val url = state.activeStreamUrl ?: return
-        val pos = exoPlayer.currentPosition
+        val isLive = isCurrentVideoLive()
+        val pos = if (isLive) 0L else exoPlayer.currentPosition
         _playerState.update { it.copy(activeSubtitle = subtitle) }
-        startExoPlayback(video, url, state.activeAudioUrl, subtitle, seekToMs = pos)
+        startExoPlayback(
+            video = video,
+            videoOrAudioUrl = url,
+            pairedAudioUrl = state.activeAudioUrl,
+            subtitle = subtitle,
+            isLive = isLive,
+            seekToMs = pos,
+            hlsUrlHint = state.details?.hlsUrl,
+            dashUrlHint = state.details?.dashUrl,
+        )
         _toastMessage.value = if (subtitle != null) "Captions: ${subtitle.languageName}" else "Captions off"
     }
 
     fun skipPendingSponsor() {
-        val hit = _playerState.value.pendingManualSkip ?: return
+        val hit = _playbackProgress.value.pendingManualSkip ?: return
         lastSkippedSegmentUuid = hit.uuid
         exoPlayer.seekTo(hit.endMs)
-        _playerState.update { it.copy(pendingManualSkip = null) }
+        _playbackProgress.update { it.copy(pendingManualSkip = null) }
+    }
+
+    fun seekToLiveEdge() {
+        exoPlayer.seekToDefaultPosition()
+        exoPlayer.play()
+        _playbackProgress.update { it.copy(isAtLiveEdge = true) }
     }
 
     fun togglePlayPause() {
@@ -760,6 +934,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun seekTo(positionMs: Long) {
+        if (isCurrentVideoLive()) return
         exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
     }
 
@@ -793,19 +968,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closePlayer() {
+        persistCurrentWatchPositionIfNeeded(force = true)
+        playVideoJob?.cancel()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        _playbackProgress.value = PlaybackProgress()
         _playerState.value = PlayerState()
     }
 
     private fun startPlaybackService() {
         runCatching {
-            val intent = Intent(app, PlaybackService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                app.startService(intent)
-            } else {
-                app.startService(intent)
-            }
+            app.startService(Intent(app, PlaybackService::class.java))
         }
     }
 
@@ -1241,12 +1414,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setBlockedKeywords(raw: String) = viewModelScope.launch { settingsRepo.setBlockedKeywords(raw) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoCheckUpdates(enabled) }
 
+    @kotlin.OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun clearAllCaches() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.clearStreamCache()
             communityApis.clearCaches()
+            lrclibClient.clearCache()
             _deArrowOverrides.value = emptyMap()
             runCatching { app.imageLoader.memoryCache?.clear() }
-            runCatching { app.cacheDir.deleteRecursively() }
+            runCatching { app.imageLoader.diskCache?.clear() }
             _toastMessage.value = "Caches cleared"
         }
     }

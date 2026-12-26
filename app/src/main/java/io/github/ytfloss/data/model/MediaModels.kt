@@ -76,6 +76,8 @@ data class StreamOption(
     val isAudioOnly: Boolean = false,
     val fileSizeBytes: Long = -1L,
     val sourceEngine: StreamEngine = StreamEngine.NEWPIPE,
+    val isHls: Boolean = false,
+    val isDash: Boolean = false,
 )
 
 data class ChapterItem(
@@ -144,29 +146,64 @@ data class StreamDetails(
     val chapters: List<ChapterItem> = emptyList(),
     val resolvedBy: StreamEngine = StreamEngine.NEWPIPE,
 ) {
+    val hasPlayableStream: Boolean
+        get() = !hlsUrl.isNullOrBlank() ||
+            !dashUrl.isNullOrBlank() ||
+            videoStreams.isNotEmpty() ||
+            audioStreams.isNotEmpty()
+
     /**
-     * Resolves either a single muxed/HLS/audio URL or a (videoOnly, bestAudio) pair
-     * for crisp 1080p/1440p/4K adaptive playback via Media3 MergingMediaSource.
+     * Resolves either a single muxed/HLS/DASH/audio URL or a (progressive videoOnly, progressive bestAudio)
+     * pair for crisp 1080p/1440p/4K adaptive playback via Media3 MergingMediaSource.
+     *
+     * Live streams ALWAYS prefer adaptive HLS/DASH manifests over individual segments.
      */
     fun bestPlaybackSource(
         preferredHeight: Int = 720,
         audioOnly: Boolean = false,
     ): Pair<String?, String?> {
+        // Live streams must use HLS/DASH manifests; progressive segment merging breaks live playback.
+        if (isLive) {
+            val liveManifest = hlsUrl?.takeIf { it.isNotBlank() }
+                ?: dashUrl?.takeIf { it.isNotBlank() }
+                ?: videoStreams.firstOrNull { it.isHls }?.url
+                ?: videoStreams.firstOrNull { it.isDash }?.url
+            if (audioOnly) {
+                val liveAudio = audioStreams.firstOrNull { it.isHls }?.url
+                    ?: audioStreams.maxByOrNull { it.bitrateKbps }?.url
+                    ?: liveManifest
+                    ?: videoStreams.firstOrNull { !it.isVideoOnly }?.url
+                return liveAudio to null
+            }
+            if (!liveManifest.isNullOrBlank()) {
+                return liveManifest to null
+            }
+            val liveFallback = videoStreams.firstOrNull { !it.isVideoOnly }?.url
+                ?: videoStreams.firstOrNull()?.url
+                ?: audioStreams.maxByOrNull { it.bitrateKbps }?.url
+            return liveFallback to null
+        }
+
+        val progressiveVideo = videoStreams.filter { !it.isHls && !it.isDash }
+        val progressiveAudio = audioStreams.filter { !it.isHls && !it.isDash }
+
         if (audioOnly) {
-            val audio = audioStreams.maxByOrNull { it.bitrateKbps }?.url
-                ?: videoStreams.firstOrNull { !it.isVideoOnly }?.url
-                ?: hlsUrl
+            val audio = progressiveAudio.maxByOrNull { it.bitrateKbps }?.url
+                ?: audioStreams.maxByOrNull { it.bitrateKbps }?.url
+                ?: progressiveVideo.firstOrNull { !it.isVideoOnly }?.url
+                ?: hlsUrl?.takeIf { it.isNotBlank() }
+                ?: dashUrl?.takeIf { it.isNotBlank() }
             return audio to null
         }
 
-        val bestAudio = audioStreams.maxByOrNull { it.bitrateKbps }
-        // Prefer adaptive video-only + best audio when height > 720 or higher than best muxed
-        val bestMuxed = videoStreams
+        val bestAudio = progressiveAudio.maxByOrNull { it.bitrateKbps }
+        // Prefer adaptive video-only + best audio when height > best muxed
+        val bestMuxed = progressiveVideo
             .filter { !it.isVideoOnly && it.height in 1..preferredHeight }
             .maxByOrNull { it.height }
-            ?: videoStreams.filter { !it.isVideoOnly }.maxByOrNull { it.height }
+            ?: progressiveVideo.filter { !it.isVideoOnly }.maxByOrNull { it.height }
 
-        val bestVideoOnly = videoStreams
+        val bestVideoOnly = progressiveVideo
             .filter { it.isVideoOnly && it.height in 1..preferredHeight }
             .maxByOrNull { it.height }
 
@@ -176,11 +213,51 @@ data class StreamDetails(
             return bestVideoOnly.url to bestAudio.url
         }
 
-        return (bestMuxed?.url ?: hlsUrl ?: videoStreams.firstOrNull()?.url ?: bestAudio?.url) to null
+        val fallbackUrl = bestMuxed?.url
+            ?: hlsUrl?.takeIf { it.isNotBlank() }
+            ?: dashUrl?.takeIf { it.isNotBlank() }
+            ?: videoStreams.firstOrNull()?.url
+            ?: bestAudio?.url
+        return fallbackUrl to null
     }
 
     fun bestStreamUrl(preferredHeight: Int = 720, audioOnly: Boolean = false): String? =
         bestPlaybackSource(preferredHeight = preferredHeight, audioOnly = audioOnly).first
+
+    fun inferMimeTypeForUrl(targetUrl: String): String? =
+        inferStreamMimeType(targetUrl, hlsUrlHint = hlsUrl, dashUrlHint = dashUrl)
+
+    companion object {
+        const val MIME_HLS = "application/x-mpegURL"
+        const val MIME_DASH = "application/dash+xml"
+
+        /**
+         * Detects HLS/DASH manifest MIME types even when YouTube manifest URLs
+         * omit .m3u8/.mpd file extensions (e.g. manifest.googlevideo.com/api/manifest/hls_playlist/...).
+         */
+        fun inferStreamMimeType(
+            url: String,
+            hlsUrlHint: String? = null,
+            dashUrlHint: String? = null,
+        ): String? {
+            if (url.isBlank()) return null
+            if (!hlsUrlHint.isNullOrBlank() && url == hlsUrlHint) return MIME_HLS
+            if (!dashUrlHint.isNullOrBlank() && url == dashUrlHint) return MIME_DASH
+            val lower = url.lowercase()
+            return when {
+                lower.contains(".m3u8") ||
+                    lower.contains("/hls_playlist") ||
+                    lower.contains("/hls_variant") ||
+                    lower.contains("manifest/hls") ||
+                    lower.contains("mime=application%2fx-mpegurl") -> MIME_HLS
+                lower.contains(".mpd") ||
+                    lower.contains("/dash/") ||
+                    lower.contains("manifest/dash") ||
+                    lower.contains("mime=application%2fdash%2bxml") -> MIME_DASH
+                else -> null
+            }
+        }
+    }
 }
 
 data class PlaylistSummary(

@@ -364,17 +364,22 @@ fun CompactVideoRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (video.durationSeconds > 0L) {
+            val badgeText = when {
+                video.isLive -> "LIVE"
+                video.durationSeconds > 0L -> Formatters.formatDuration(video.durationSeconds)
+                else -> null
+            }
+            if (badgeText != null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(Color.Black.copy(alpha = 0.82f))
+                        .background(if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.82f))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = Formatters.formatDuration(video.durationSeconds),
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                     )

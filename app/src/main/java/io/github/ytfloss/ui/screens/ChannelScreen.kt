@@ -87,6 +87,9 @@ fun ChannelScreen(
             }
 
             else -> {
+                val uniqueChannelVideos = androidx.compose.runtime.remember(channel.videos) {
+                    channel.videos.distinctBy { it.id }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
@@ -167,7 +170,7 @@ fun ChannelScreen(
                         }
                     }
 
-                    items(channel.videos, key = { it.id }) { video ->
+                    items(uniqueChannelVideos, key = { it.id }) { video ->
                         VideoFeedCard(
                             video = video,
                             onClick = { onVideoClick(video) },

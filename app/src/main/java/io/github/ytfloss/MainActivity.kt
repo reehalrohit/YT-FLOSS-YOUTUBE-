@@ -313,23 +313,14 @@ private fun YtFlossAppRoot(
                             exit = slideOutVertically { it } + fadeOut(),
                         ) {
                             if (activeVideo != null) {
-                                MiniPlayerBar(
+                                MiniPlayerOverlay(
                                     video = activeVideo,
-                                    exoPlayer = viewModel.exoPlayer,
+                                    viewModel = viewModel,
                                     isAudioMode = playerState.isAudioMode,
                                     isPlaying = playerState.isPlaying,
                                     isLoading = playerState.isLoading,
                                     isBuffering = playerState.isBuffering,
-                                    progress = playerState.progress,
-                                    bufferedProgress = playerState.bufferedProgress,
-                                    positionMs = playerState.positionMs,
-                                    durationMs = playerState.durationMs,
                                     seekStepSeconds = settings.seekStepSeconds,
-                                    onExpand = { viewModel.expandPlayer() },
-                                    onTogglePlay = { viewModel.togglePlayPause() },
-                                    onSeekForward = { viewModel.seekBy(settings.seekStepSeconds * 1000L) },
-                                    onNext = { viewModel.playNextInQueue() },
-                                    onClose = { viewModel.closePlayer() },
                                 )
                             }
                         }
@@ -337,12 +328,7 @@ private fun YtFlossAppRoot(
                             FlowBottomNavigationBar(
                                 currentRoute = activeTab.route,
                                 visibleTabs = visibleTabs,
-                                onSelect = { tab ->
-                                    activeTab = tab
-                                    if (tab == BottomTab.SUBS && subsFeed.isEmpty() && subscriptions.isNotEmpty()) {
-                                        viewModel.refreshSubscriptionsFeed()
-                                    }
-                                },
+                                onSelect = { tab -> activeTab = tab },
                             )
                         }
                     }
@@ -613,91 +599,31 @@ private fun YtFlossAppRoot(
             }
         }
 
-        // Full-screen Video Player overlay
+        // Full-screen Video Player overlay (progress ticks isolated inside PlayerScreenOverlay)
         val activeVideo = playerState.video
         if (playerState.isExpanded && activeVideo != null) {
-            PlayerScreen(
+            PlayerScreenOverlay(
                 video = activeVideo,
-                details = playerState.details,
-                exoPlayer = viewModel.exoPlayer,
-                activeStreamUrl = playerState.activeStreamUrl,
-                activeSubtitle = playerState.activeSubtitle,
-                positionMs = playerState.positionMs,
-                durationMs = playerState.durationMs,
-                isLoading = playerState.isLoading,
-                errorMessage = playerState.errorMessage,
-                isLiked = playerState.isLiked,
-                isWatchLater = playerState.isWatchLater,
-                isSubscribed = playerState.isSubscribed,
-                isPlaying = playerState.isPlaying,
-                isBuffering = playerState.isBuffering,
-                bufferedProgress = playerState.bufferedProgress,
-                defaultPlaybackSpeed = settings.defaultPlaybackSpeed,
-                sponsorSegments = playerState.sponsorSegments,
-                pendingManualSkip = playerState.pendingManualSkip,
-                rydDislikeCount = playerState.rydDislikeCount,
-                seekStepSeconds = settings.seekStepSeconds,
-                enableDoubleTapSeek = settings.enableDoubleTapSeek,
-                enableSwipeGestures = settings.enableSwipeGestures,
-                hideComments = settings.hideComments,
-                hideRelatedVideos = settings.hideRelatedVideos,
+                playerState = playerState,
+                viewModel = viewModel,
+                settings = settings,
                 loopVideo = loopVideo,
                 sleepTimerLabel = sleepTimerLabel,
-                comments = playerState.comments,
-                isLoadingComments = playerState.isLoadingComments,
-                onBack = viewModel::collapsePlayer,
                 onEnterPip = onEnterPip,
-                onSelectQuality = viewModel::selectStreamQuality,
-                onSelectSubtitle = viewModel::selectSubtitle,
-                onSkipPendingSponsor = viewModel::skipPendingSponsor,
-                onSwitchEngine = { eng -> viewModel.playVideo(activeVideo, expand = true, overrideEngine = eng) },
-                onPlayNext = viewModel::playNextRelated,
-                onToggleLoop = viewModel::toggleLoopVideo,
-                onSetSleepTimer = viewModel::setSleepTimerMinutes,
-                onSetSleepEndOfMedia = viewModel::setSleepTimerEndOfMedia,
-                onToggleLike = {
-                    val bucket = if (activeVideo.isMusic) MediaRepository.BUCKET_LIKED_MUSIC else MediaRepository.BUCKET_LIKED_VIDEO
-                    viewModel.toggleSaved(activeVideo, bucket, "Added to liked", "Removed like")
-                },
-                onToggleWatchLater = {
-                    viewModel.toggleSaved(activeVideo, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
-                },
                 onOpenSaveDialog = { showSaveDialog = true },
-                onToggleSubscribe = viewModel::toggleSubscribeCurrentVideo,
                 onOpenDownload = openDownloadWithPermission,
-                onLoadComments = viewModel::loadCommentsForCurrentVideo,
                 onChannelClick = openChannel,
-                onRelatedClick = { viewModel.playVideo(it) },
-                onRetry = { viewModel.playVideo(activeVideo) },
             )
         }
 
         // Dedicated full-screen Music Player with Queue & Synced LRCLIB Lyrics
         if (playerState.isMusicExpanded && activeVideo != null) {
-            MusicPlayerScreen(
+            MusicPlayerScreenOverlay(
                 track = activeVideo,
-                isPlaying = playerState.isPlaying,
-                isLoading = playerState.isLoading,
-                positionMs = playerState.positionMs,
-                durationMs = playerState.durationMs,
-                isLiked = playerState.isLiked,
+                playerState = playerState,
                 queueState = queueState,
-                lyrics = playerState.lyrics,
-                isLoadingLyrics = playerState.isLoadingLyrics,
-                onCollapse = viewModel::collapsePlayer,
-                onTogglePlay = viewModel::togglePlayPause,
-                onSeek = viewModel::seekTo,
-                onNext = viewModel::playNextInQueue,
-                onPrevious = viewModel::playPreviousInQueue,
-                onToggleShuffle = viewModel::toggleShuffle,
-                onCycleRepeat = viewModel::cycleRepeatMode,
-                onToggleLike = {
-                    viewModel.toggleSaved(activeVideo, MediaRepository.BUCKET_LIKED_MUSIC, "Added to Liked music", "Removed from Liked music")
-                },
+                viewModel = viewModel,
                 onDownload = { openDownloadWithPermission(activeVideo) },
-                onSelectQueueTrack = { viewModel.playVideo(it, expand = true, audioOnly = true) },
-                onMoveQueueItem = viewModel::moveQueueItem,
-                onRemoveQueueItem = viewModel::removeFromQueue,
             )
         }
 
@@ -728,4 +654,143 @@ private fun YtFlossAppRoot(
             )
         }
     }
+}
+
+@Composable
+private fun MiniPlayerOverlay(
+    video: io.github.ytfloss.data.model.VideoItem,
+    viewModel: MainViewModel,
+    isAudioMode: Boolean,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    isBuffering: Boolean,
+    seekStepSeconds: Int,
+) {
+    val progress by viewModel.playbackProgress.collectAsState()
+    MiniPlayerBar(
+        video = video,
+        exoPlayer = viewModel.exoPlayer,
+        isAudioMode = isAudioMode,
+        isPlaying = isPlaying,
+        isLoading = isLoading,
+        isBuffering = isBuffering,
+        progress = progress.progress,
+        bufferedProgress = progress.bufferedProgress,
+        positionMs = progress.positionMs,
+        durationMs = progress.durationMs,
+        seekStepSeconds = seekStepSeconds,
+        onExpand = { viewModel.expandPlayer() },
+        onTogglePlay = { viewModel.togglePlayPause() },
+        onSeekForward = { viewModel.seekBy(seekStepSeconds * 1000L) },
+        onNext = { viewModel.playNextInQueue() },
+        onClose = { viewModel.closePlayer() },
+    )
+}
+
+@Composable
+private fun PlayerScreenOverlay(
+    video: io.github.ytfloss.data.model.VideoItem,
+    playerState: io.github.ytfloss.ui.viewmodel.PlayerState,
+    viewModel: MainViewModel,
+    settings: io.github.ytfloss.data.preferences.UserSettings,
+    loopVideo: Boolean,
+    sleepTimerLabel: String,
+    onEnterPip: () -> Unit,
+    onOpenSaveDialog: () -> Unit,
+    onOpenDownload: (io.github.ytfloss.data.model.VideoItem) -> Unit,
+    onChannelClick: (String) -> Unit,
+) {
+    val progress by viewModel.playbackProgress.collectAsState()
+    PlayerScreen(
+        video = video,
+        details = playerState.details,
+        exoPlayer = viewModel.exoPlayer,
+        activeStreamUrl = playerState.activeStreamUrl,
+        activeSubtitle = playerState.activeSubtitle,
+        positionMs = progress.positionMs,
+        durationMs = progress.durationMs,
+        isLoading = playerState.isLoading,
+        errorMessage = playerState.errorMessage,
+        isLiked = playerState.isLiked,
+        isWatchLater = playerState.isWatchLater,
+        isSubscribed = playerState.isSubscribed,
+        isPlaying = playerState.isPlaying,
+        isBuffering = playerState.isBuffering,
+        bufferedProgress = progress.bufferedProgress,
+        isAtLiveEdge = progress.isAtLiveEdge,
+        defaultPlaybackSpeed = settings.defaultPlaybackSpeed,
+        sponsorSegments = playerState.sponsorSegments,
+        pendingManualSkip = progress.pendingManualSkip,
+        rydDislikeCount = playerState.rydDislikeCount,
+        seekStepSeconds = settings.seekStepSeconds,
+        enableDoubleTapSeek = settings.enableDoubleTapSeek,
+        enableSwipeGestures = settings.enableSwipeGestures,
+        hideComments = settings.hideComments,
+        hideRelatedVideos = settings.hideRelatedVideos,
+        loopVideo = loopVideo,
+        sleepTimerLabel = sleepTimerLabel,
+        comments = playerState.comments,
+        isLoadingComments = playerState.isLoadingComments,
+        onBack = viewModel::collapsePlayer,
+        onEnterPip = onEnterPip,
+        onSelectQuality = viewModel::selectStreamQuality,
+        onSelectSubtitle = viewModel::selectSubtitle,
+        onSkipPendingSponsor = viewModel::skipPendingSponsor,
+        onSeekToLive = viewModel::seekToLiveEdge,
+        onSwitchEngine = { eng -> viewModel.playVideo(video, expand = true, overrideEngine = eng, bypassCache = true) },
+        onPlayNext = viewModel::playNextRelated,
+        onToggleLoop = viewModel::toggleLoopVideo,
+        onSetSleepTimer = viewModel::setSleepTimerMinutes,
+        onSetSleepEndOfMedia = viewModel::setSleepTimerEndOfMedia,
+        onToggleLike = {
+            val bucket = if (video.isMusic) MediaRepository.BUCKET_LIKED_MUSIC else MediaRepository.BUCKET_LIKED_VIDEO
+            viewModel.toggleSaved(video, bucket, "Added to liked", "Removed like")
+        },
+        onToggleWatchLater = {
+            viewModel.toggleSaved(video, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
+        },
+        onOpenSaveDialog = onOpenSaveDialog,
+        onToggleSubscribe = viewModel::toggleSubscribeCurrentVideo,
+        onOpenDownload = onOpenDownload,
+        onLoadComments = viewModel::loadCommentsForCurrentVideo,
+        onChannelClick = onChannelClick,
+        onRelatedClick = { viewModel.playVideo(it) },
+        onRetry = { viewModel.playVideo(video, bypassCache = true) },
+    )
+}
+
+@Composable
+private fun MusicPlayerScreenOverlay(
+    track: io.github.ytfloss.data.model.VideoItem,
+    playerState: io.github.ytfloss.ui.viewmodel.PlayerState,
+    queueState: io.github.ytfloss.ui.viewmodel.MusicQueueState,
+    viewModel: MainViewModel,
+    onDownload: () -> Unit,
+) {
+    val progress by viewModel.playbackProgress.collectAsState()
+    MusicPlayerScreen(
+        track = track,
+        isPlaying = playerState.isPlaying,
+        isLoading = playerState.isLoading,
+        positionMs = progress.positionMs,
+        durationMs = progress.durationMs,
+        isLiked = playerState.isLiked,
+        queueState = queueState,
+        lyrics = playerState.lyrics,
+        isLoadingLyrics = playerState.isLoadingLyrics,
+        onCollapse = viewModel::collapsePlayer,
+        onTogglePlay = viewModel::togglePlayPause,
+        onSeek = viewModel::seekTo,
+        onNext = viewModel::playNextInQueue,
+        onPrevious = viewModel::playPreviousInQueue,
+        onToggleShuffle = viewModel::toggleShuffle,
+        onCycleRepeat = viewModel::cycleRepeatMode,
+        onToggleLike = {
+            viewModel.toggleSaved(track, MediaRepository.BUCKET_LIKED_MUSIC, "Added to Liked music", "Removed from Liked music")
+        },
+        onDownload = onDownload,
+        onSelectQueueTrack = { viewModel.playVideo(it, expand = true, audioOnly = true) },
+        onMoveQueueItem = viewModel::moveQueueItem,
+        onRemoveQueueItem = viewModel::removeFromQueue,
+    )
 }

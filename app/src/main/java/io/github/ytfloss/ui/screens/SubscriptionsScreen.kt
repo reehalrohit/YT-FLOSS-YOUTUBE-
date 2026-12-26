@@ -70,6 +70,15 @@ fun SubscriptionsScreen(
             return
         }
 
+        val filteredFeed = androidx.compose.runtime.remember(feedVideos, selectedChannelFilter) {
+            val base = if (selectedChannelFilter == "All") {
+                feedVideos
+            } else {
+                feedVideos.filter { it.channelName.equals(selectedChannelFilter, ignoreCase = true) }
+            }
+            base.distinctBy { it.id }
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
@@ -134,13 +143,7 @@ fun SubscriptionsScreen(
                     }
                 }
             } else {
-                val filtered = if (selectedChannelFilter == "All") {
-                    feedVideos
-                } else {
-                    feedVideos.filter { it.channelName.equals(selectedChannelFilter, ignoreCase = true) }
-                }
-
-                if (filtered.isEmpty()) {
+                if (filteredFeed.isEmpty()) {
                     item(key = "empty_feed") {
                         EmptyStatePanel(
                             title = "Feed is empty",
@@ -149,7 +152,7 @@ fun SubscriptionsScreen(
                         )
                     }
                 } else {
-                    items(filtered, key = { it.id }) { raw ->
+                    items(filteredFeed, key = { it.id }) { raw ->
                         val ov = deArrowOverrides[raw.id]
                         val video = if (ov != null) {
                             raw.copy(title = ov.title ?: raw.title, thumbnailUrl = ov.thumbnailUrl ?: raw.thumbnailUrl)

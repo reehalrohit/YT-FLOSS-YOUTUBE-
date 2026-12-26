@@ -152,6 +152,7 @@ fun PlayerScreen(
     isPlaying: Boolean = exoPlayer.isPlaying,
     isBuffering: Boolean = false,
     bufferedProgress: Float = 0f,
+    isAtLiveEdge: Boolean = true,
     defaultPlaybackSpeed: Float = 1.0f,
     sponsorSegments: List<SponsorSegment> = emptyList(),
     pendingManualSkip: SponsorSegment? = null,
@@ -170,6 +171,7 @@ fun PlayerScreen(
     onSelectQuality: (videoUrl: String, audioUrl: String?) -> Unit,
     onSelectSubtitle: (SubtitleOption?) -> Unit,
     onSkipPendingSponsor: () -> Unit,
+    onSeekToLive: () -> Unit = {},
     onSwitchEngine: (StreamEngine) -> Unit,
     onPlayNext: () -> Unit = {},
     onToggleLoop: () -> Unit = {},
@@ -286,19 +288,24 @@ fun PlayerScreen(
         }
     }
 
+    val isLive = video.isLive || details?.isLive == true
     val displayTitle = details?.title?.ifBlank { video.title } ?: video.title
     val displayChannel = details?.channelName?.ifBlank { video.channelName } ?: video.channelName
     val displayChannelUrl = details?.channelUrl?.ifBlank { video.channelUrl } ?: video.channelUrl
     val displayAvatar = details?.channelAvatarUrl ?: video.channelAvatarUrl
     val displayViews = details?.viewCount?.takeIf { it >= 0L } ?: video.viewCount
     val displayUploaded = details?.uploadedText?.ifBlank { video.uploadedText } ?: video.uploadedText
-    val bestAudioUrl = details?.audioStreams?.maxByOrNull { it.bitrateKbps }?.url
+    val bestAudioUrl = remember(details) {
+        details?.audioStreams?.filter { !it.isHls && !it.isDash }?.maxByOrNull { it.bitrateKbps }?.url
+    }
     val chapters = details?.chapters.orEmpty()
-    val relatedVideos = details?.relatedVideos.orEmpty()
+    val relatedVideos = remember(details?.relatedVideos) {
+        details?.relatedVideos.orEmpty().distinctBy { it.id }
+    }
 
     val effectiveProgress = if (isScrubbing) {
         scrubProgress
-    } else if (durationMs > 0L) {
+    } else if (!isLive && durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
@@ -306,8 +313,9 @@ fun PlayerScreen(
         (scrubProgress * durationMs).toLong()
     } else positionMs
 
-    val activeChapter = remember(chapters, effectivePositionMs) {
-        UserControlHelpers.findActiveChapter(chapters, effectivePositionMs / 1000L)
+    val activeChapterSec = effectivePositionMs / 1000L
+    val activeChapter = remember(chapters, activeChapterSec) {
+        UserControlHelpers.findActiveChapter(chapters, activeChapterSec)
     }
 
     val seekByDelta: (Long) -> Unit = { deltaMs ->
@@ -809,19 +817,27 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (video.isLive) {
+                            if (isLive) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (isAtLiveEdge) Color.Transparent else Color.White.copy(alpha = 0.2f))
+                                        .clickable(enabled = !isAtLiveEdge) {
+                                            onSeekToLive()
+                                            interactionTick++
+                                        }
+                                        .padding(horizontal = if (isAtLiveEdge) 0.dp else 8.dp, vertical = 3.dp),
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFE53935)),
+                                            .background(if (isAtLiveEdge) Color(0xFFE53935) else Color.White.copy(alpha = 0.7f)),
                                     )
                                     Text(
-                                        text = "LIVE",
+                                        text = if (isAtLiveEdge) "LIVE" else "GO LIVE",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White,
                                     )
@@ -875,7 +891,7 @@ fun PlayerScreen(
                             }
                         }
 
-                        if (!video.isLive && durationMs > 0L) {
+                        if (!isLive && durationMs > 0L) {
                             val primaryColor = MaterialTheme.colorScheme.primary
                             val interactionSource = remember { MutableInteractionSource() }
                             Box(
@@ -1050,7 +1066,7 @@ fun PlayerScreen(
         if (isFullscreen) return@Column
 
         // Always-on slim timeline + SponsorBlock markers directly below video frame when controls are auto-hidden
-        if (durationMs > 0L && (!controlsVisible || isLocked)) {
+        if (!isLive && durationMs > 0L && (!controlsVisible || isLocked)) {
             val primaryColor = MaterialTheme.colorScheme.primary
             Canvas(
                 modifier = Modifier
@@ -1219,12 +1235,14 @@ fun PlayerScreen(
                         label = if (isWatchLater) "Saved" else "Save",
                         onClick = onOpenSaveDialog,
                     )
-                    PlayerActionPill(
-                        icon = Icons.Outlined.Repeat,
-                        label = if (loopVideo) "Loop: ON" else "Loop",
-                        highlighted = loopVideo,
-                        onClick = onToggleLoop,
-                    )
+                    if (!isLive) {
+                        PlayerActionPill(
+                            icon = Icons.Outlined.Repeat,
+                            label = if (loopVideo) "Loop: ON" else "Loop",
+                            highlighted = loopVideo,
+                            onClick = onToggleLoop,
+                        )
+                    }
                     Box {
                         PlayerActionPill(
                             icon = Icons.Outlined.Bedtime,

@@ -20,10 +20,14 @@ data class LyricsResult(
 )
 
 class LrclibClient(
-    private val client: OkHttpClient = OkHttpNewPipeDownloader.defaultClient(),
+    private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val cache = ConcurrentHashMap<String, LyricsResult?>()
+
+    fun clearCache() {
+        cache.clear()
+    }
 
     suspend fun fetchLyrics(
         trackTitle: String,
@@ -42,7 +46,7 @@ class LrclibClient(
         val result = runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "YT-Floss/0.2.0 (https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-)")
+                .header("User-Agent", "YT-Floss/0.3.3 (https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-)")
                 .get()
                 .build()
             client.newCall(req).execute().use { res ->
@@ -52,6 +56,15 @@ class LrclibClient(
             }
         }.getOrNull()
 
+        if (cache.size >= MAX_LYRICS_CACHE_ENTRIES) {
+            val iter = cache.keys.iterator()
+            var removed = 0
+            while (iter.hasNext() && removed < MAX_LYRICS_CACHE_ENTRIES / 4) {
+                iter.next()
+                iter.remove()
+                removed++
+            }
+        }
         cache[cacheKey] = result
         result
     }
@@ -73,6 +86,7 @@ class LrclibClient(
     }
 
     companion object {
+        private const val MAX_LYRICS_CACHE_ENTRIES = 120
         private val LRC_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?](.*)""")
         private val NOISE_REGEX = Regex(
             """\s*[\(\[](?:official|lyric|lyrics|audio|video|hd|4k|hq|visualizer|mv|remastered).*?[\)\]]""",

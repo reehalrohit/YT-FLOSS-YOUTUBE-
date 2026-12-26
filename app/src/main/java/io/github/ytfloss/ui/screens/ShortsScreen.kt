@@ -52,20 +52,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.annotation.OptIn
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
+import io.github.ytfloss.data.model.StreamDetails
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.ui.components.ChannelAvatar
 import io.github.ytfloss.ui.components.EmptyStatePanel
 import io.github.ytfloss.util.Formatters
+import kotlinx.coroutines.delay
 
+@OptIn(UnstableApi::class)
 @Composable
 fun ShortsScreen(
     shorts: List<VideoItem>,
@@ -77,16 +86,25 @@ fun ShortsScreen(
     onLikeShort: (VideoItem) -> Unit,
     onSaveShort: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
+    isBlockedByOverlay: Boolean = false,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var isMuted by remember { mutableStateOf(false) }
 
-    // Recycled lightweight inline ExoPlayer for active Short page
+    // Recycled lightweight inline ExoPlayer sharing the app's OkHttp connection pool
     val shortPlayer = remember {
-        val dsFactory = OkHttpDataSource.Factory(OkHttpNewPipeDownloader.defaultClient())
-            .setUserAgent(OkHttpNewPipeDownloader.USER_AGENT)
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 5_000,
+                /* maxBufferMs = */ 15_000,
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+            )
+            .build()
+        ExoPlayer.Builder(context.applicationContext)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpNewPipeDownloader.sharedPlaybackDataSourceFactory))
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -97,8 +115,22 @@ fun ShortsScreen(
         shortPlayer.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(Unit) {
+    // Pause inline Short player immediately when full-screen player/music overlay opens
+    LaunchedEffect(isBlockedByOverlay) {
+        if (isBlockedByOverlay) {
+            shortPlayer.pause()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                shortPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             shortPlayer.release()
         }
     }
@@ -139,13 +171,24 @@ fun ShortsScreen(
                 var pausedManually by remember(pagerState.currentPage) { mutableStateOf(false) }
                 var activeStreamLoaded by remember(pagerState.currentPage) { mutableStateOf(false) }
 
-                LaunchedEffect(pagerState.currentPage, shorts) {
+                LaunchedEffect(pagerState.currentPage, shorts, isBlockedByOverlay) {
                     val active = shorts.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+                    if (isBlockedByOverlay) {
+                        shortPlayer.pause()
+                        return@LaunchedEffect
+                    }
                     shortPlayer.stop()
                     activeStreamLoaded = false
+                    // Debounce rapid swipes so we don't fire wasted extractions
+                    delay(180L)
                     val url = resolveStreamUrl(active)
-                    if (!url.isNullOrBlank()) {
-                        shortPlayer.setMediaItem(MediaItem.fromUri(url))
+                    if (!url.isNullOrBlank() && !isBlockedByOverlay) {
+                        val itemBuilder = MediaItem.Builder().setUri(url)
+                        when (StreamDetails.inferStreamMimeType(url)) {
+                            StreamDetails.MIME_HLS -> itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                            StreamDetails.MIME_DASH -> itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+                        }
+                        shortPlayer.setMediaItem(itemBuilder.build())
                         shortPlayer.prepare()
                         shortPlayer.playWhenReady = !pausedManually
                         activeStreamLoaded = true

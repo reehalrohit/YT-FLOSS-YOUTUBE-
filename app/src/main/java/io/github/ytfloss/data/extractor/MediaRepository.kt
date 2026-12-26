@@ -31,7 +31,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,10 +39,17 @@ class MediaRepository(
     val newPipeEngine: NewPipeEngine,
     val ytDlpEngine: YtDlpEngine,
     private val database: AppDatabase,
-    private val okHttpClient: OkHttpClient = OkHttpNewPipeDownloader.defaultClient(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val subscriptionsSnapshot: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private data class CachedStream(
+        val details: StreamDetails,
+        val fetchedAtMs: Long,
+    )
+
+    // Short TTL in-memory cache for VOD stream URLs (live streams are never cached so manifests stay fresh)
+    private val streamCache = ConcurrentHashMap<String, CachedStream>()
 
     init {
         scope.launch {
@@ -52,6 +58,10 @@ class MediaRepository(
                 subscriptionsSnapshot.addAll(subs.map { it.channelUrl })
             }
         }
+    }
+
+    fun clearStreamCache() {
+        streamCache.clear()
     }
 
     // --- Feeds, Search, Suggestions, Channels, Comments ---
@@ -88,12 +98,34 @@ class MediaRepository(
 
     // --- Dual-engine stream resolution (NewPipe <-> yt-dlp automatic fallback) ---
 
-    suspend fun resolveStream(url: String, preferredEngine: StreamEngine): Result<StreamDetails> =
-        resolveWithFallback(
+    suspend fun resolveStream(
+        url: String,
+        preferredEngine: StreamEngine,
+        bypassCache: Boolean = false,
+    ): Result<StreamDetails> {
+        val cacheKey = "${preferredEngine.name}|$url"
+        if (!bypassCache) {
+            val cached = streamCache[cacheKey]
+            if (cached != null && !cached.details.isLive &&
+                (System.currentTimeMillis() - cached.fetchedAtMs) < STREAM_CACHE_TTL_MS
+            ) {
+                return Result.success(cached.details)
+            }
+        }
+        return resolveWithFallback(
             preferredEngine = preferredEngine,
             fetchNewPipe = { newPipeEngine.getStreamDetails(url) },
             fetchYtDlp = { ytDlpEngine.getStreamDetails(url) },
-        )
+        ).onSuccess { details ->
+            if (!details.isLive && details.hasPlayableStream) {
+                if (streamCache.size >= MAX_STREAM_CACHE_ENTRIES) {
+                    val oldest = streamCache.entries.minByOrNull { it.value.fetchedAtMs }?.key
+                    if (oldest != null) streamCache.remove(oldest)
+                }
+                streamCache[cacheKey] = CachedStream(details, System.currentTimeMillis())
+            }
+        }
+    }
 
     // --- Search History ---
 
@@ -515,6 +547,8 @@ class MediaRepository(
         const val BUCKET_LIKED_VIDEO = "liked_video"
         const val BUCKET_LIKED_MUSIC = "liked_music"
         const val BUCKET_SAVED_SHORT = "saved_short"
+        private const val STREAM_CACHE_TTL_MS = 5 * 60_000L
+        private const val MAX_STREAM_CACHE_ENTRIES = 32
 
         /**
          * Pure testable dual-engine fallback resolver.
@@ -527,17 +561,20 @@ class MediaRepository(
             StreamEngine.NEWPIPE -> runCatching { fetchNewPipe() }
             StreamEngine.YTDLP -> {
                 val ytResult = runCatching { fetchYtDlp() }
-                if (ytResult.isSuccess) ytResult else runCatching { fetchNewPipe() }
+                if (ytResult.isSuccess && ytResult.getOrNull()?.hasPlayableStream == true) {
+                    ytResult
+                } else {
+                    val npResult = runCatching { fetchNewPipe() }
+                    if (npResult.isSuccess && npResult.getOrNull()?.hasPlayableStream == true) npResult else ytResult
+                }
             }
             StreamEngine.AUTO -> {
                 val npResult = runCatching { fetchNewPipe() }
-                val npPlayable = npResult.getOrNull()?.let {
-                    it.videoStreams.isNotEmpty() || it.audioStreams.isNotEmpty() || !it.hlsUrl.isNullOrBlank()
-                } == true
+                val npPlayable = npResult.getOrNull()?.hasPlayableStream == true
                 if (npPlayable) npResult
                 else {
                     val ytResult = runCatching { fetchYtDlp() }
-                    if (ytResult.isSuccess) ytResult else npResult
+                    if (ytResult.isSuccess && ytResult.getOrNull()?.hasPlayableStream == true) ytResult else npResult
                 }
             }
         }

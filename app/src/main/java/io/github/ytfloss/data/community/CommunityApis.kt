@@ -45,11 +45,24 @@ data class DeArrowOverride(
 )
 
 class CommunityApis(
-    private val client: OkHttpClient = OkHttpNewPipeDownloader.defaultClient(),
+    private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val deArrowCache = ConcurrentHashMap<String, DeArrowOverride?>()
     private val rydCache = ConcurrentHashMap<String, DislikeStats>()
+
+    private fun <V> putBounded(map: ConcurrentHashMap<String, V>, key: String, value: V, maxSize: Int = MAX_CACHE_ENTRIES) {
+        if (map.size >= maxSize) {
+            val iter = map.keys.iterator()
+            var removed = 0
+            while (iter.hasNext() && removed < maxSize / 4) {
+                iter.next()
+                iter.remove()
+                removed++
+            }
+        }
+        map[key] = value
+    }
 
     fun clearCaches() {
         deArrowCache.clear()
@@ -85,7 +98,7 @@ class CommunityApis(
                 if (!res.isSuccessful) return@use null
                 val body = res.body?.string().orEmpty()
                 val stats = parseDislikeStats(body)
-                if (stats != null) rydCache[videoId] = stats
+                if (stats != null) putBounded(rydCache, videoId, stats)
                 stats
             }
         }.getOrNull()
@@ -103,7 +116,7 @@ class CommunityApis(
                 parseDeArrow(body, videoId)
             }
         }.getOrNull()
-        deArrowCache[videoId] = result
+        putBounded(deArrowCache, videoId, result)
         result
     }
 
@@ -165,6 +178,7 @@ class CommunityApis(
     }
 
     companion object {
+        private const val MAX_CACHE_ENTRIES = 200
         val DEFAULT_SPONSOR_CATEGORIES = listOf(
             "sponsor",
             "selfpromo",
