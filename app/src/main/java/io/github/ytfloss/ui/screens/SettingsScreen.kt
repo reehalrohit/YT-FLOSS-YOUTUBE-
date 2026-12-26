@@ -59,6 +59,11 @@ fun SettingsScreen(
     onEmbedSubsChanged: (Boolean) -> Unit,
     onBackgroundPlaybackChanged: (Boolean) -> Unit,
     onAutoPlayNextChanged: (Boolean) -> Unit,
+    onSponsorBlockChanged: (Boolean) -> Unit,
+    onRydChanged: (Boolean) -> Unit,
+    onDeArrowChanged: (Boolean) -> Unit,
+    onImportNewPipeSubs: () -> Unit,
+    onExportNewPipeSubs: () -> Unit,
     onUpdateYtDlp: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -236,6 +241,35 @@ fun SettingsScreen(
                 }
             }
 
+            // Community Enhancements (Flow-style)
+            item(key = "community_enhancements") {
+                SettingsSection(title = "Community Enhancements") {
+                    ToggleRow("SponsorBlock auto-skip", settings.sponsorBlockEnabled, onSponsorBlockChanged)
+                    ToggleRow("Return YouTube Dislike", settings.rydEnabled, onRydChanged)
+                    ToggleRow("DeArrow titles & thumbnails", settings.deArrowEnabled, onDeArrowChanged)
+                }
+            }
+
+            // NewPipe Backup Import/Export
+            item(key = "newpipe_backup") {
+                SettingsSection(title = "NewPipe Subscriptions") {
+                    Text(
+                        text = "Import or export your local subscriptions using NewPipe's standard JSON backup format.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = onImportNewPipeSubs, modifier = Modifier.weight(1f)) {
+                            Text("Import JSON")
+                        }
+                        OutlinedButton(onClick = onExportNewPipeSubs, modifier = Modifier.weight(1f)) {
+                            Text("Export JSON")
+                        }
+                    }
+                }
+            }
+
             // Privacy & Open source info
             item(key = "privacy_about") {
                 SettingsSection(title = "Privacy & Open Source") {
@@ -247,7 +281,7 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "YT Floss is free & open-source software (GPLv3). No Google account, no ads, no analytics, no telemetry. Powered by NewPipeExtractor (v0.26.5), yt-dlp (youtubedl-android 0.18.1), FFmpeg, and AndroidX Media3. UI inspired by Flow-Tube/Flow.",
+                        text = "YT Floss is free & open-source software (GPLv3). No Google account, no ads, no analytics, no telemetry. Powered by NewPipeExtractor (v0.26.5), yt-dlp (youtubedl-android 0.18.1), FFmpeg, AndroidX Media3, SponsorBlock, Return YouTube Dislike, and DeArrow. UI inspired by Flow-Tube/Flow.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

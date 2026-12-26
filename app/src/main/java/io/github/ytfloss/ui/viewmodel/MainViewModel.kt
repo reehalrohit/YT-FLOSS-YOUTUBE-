@@ -11,6 +11,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.github.ytfloss.YtFlossApplication
+import io.github.ytfloss.data.community.NewPipeSubscriptionCodec
+import io.github.ytfloss.data.community.SponsorSegment
 import io.github.ytfloss.data.db.PlaylistEntity
 import io.github.ytfloss.data.db.SubscriptionEntity
 import io.github.ytfloss.data.extractor.MediaRepository
@@ -67,6 +69,8 @@ data class PlayerState(
     val isLiked: Boolean = false,
     val isWatchLater: Boolean = false,
     val isSubscribed: Boolean = false,
+    val sponsorSegments: List<SponsorSegment> = emptyList(),
+    val rydDislikeCount: Long = -1L,
 )
 
 data class ChannelState(
@@ -80,6 +84,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as YtFlossApplication
     private val repo = app.mediaRepository
     private val settingsRepo = app.settingsRepository
+    private val communityApis = app.communityApis
+    private var lastSkippedSegmentUuid: String? = null
 
     val exoPlayer: ExoPlayer = run {
         val dataSourceFactory = OkHttpDataSource.Factory(OkHttpNewPipeDownloader.defaultClient())
@@ -181,6 +187,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _selectedPlaylist = MutableStateFlow<PlaylistEntity?>(null)
+    val selectedPlaylist: StateFlow<PlaylistEntity?> = _selectedPlaylist.asStateFlow()
+
+    private val _selectedPlaylistVideos = MutableStateFlow<List<VideoItem>>(emptyList())
+    val selectedPlaylistVideos: StateFlow<List<VideoItem>> = _selectedPlaylistVideos.asStateFlow()
+    private var playlistVideosJob: Job? = null
+
     private var playerFlagsJob: Job? = null
 
     init {
@@ -199,10 +212,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         })
 
-        // Periodically sync progress bar and local resume timestamp
+        // Periodically sync progress bar, resume timestamp, and SponsorBlock auto-skip
         viewModelScope.launch {
             while (isActive) {
-                val activeVideo = _playerState.value.video
+                val state = _playerState.value
+                val activeVideo = state.video
                 if (activeVideo != null && exoPlayer.duration > 0L) {
                     val pos = exoPlayer.currentPosition
                     val progress = (pos.toFloat() / exoPlayer.duration.toFloat()).coerceIn(0f, 1f)
@@ -210,8 +224,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (pos > 5000L && exoPlayer.isPlaying) {
                         repo.updateWatchPosition(activeVideo.id, pos)
                     }
+                    if (settings.value.sponsorBlockEnabled && exoPlayer.isPlaying && state.sponsorSegments.isNotEmpty()) {
+                        val hit = state.sponsorSegments.firstOrNull { pos in it.startMs..(it.endMs - 400L) }
+                        if (hit != null && hit.uuid != lastSkippedSegmentUuid) {
+                            lastSkippedSegmentUuid = hit.uuid
+                            exoPlayer.seekTo(hit.endMs)
+                            _toastMessage.value = "SponsorBlock: skipped ${hit.label}"
+                        }
+                    }
                 }
-                delay(1500L)
+                delay(750L)
             }
         }
 
@@ -315,6 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioOnly: Boolean = false,
         overrideEngine: StreamEngine? = null,
     ) {
+        lastSkippedSegmentUuid = null
         _playerState.update {
             PlayerState(
                 video = video,
@@ -323,6 +346,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         observePlayerFlags(video)
+
+        // Fetch SponsorBlock, Return YouTube Dislike, and DeArrow in parallel
+        if (settings.value.sponsorBlockEnabled) {
+            viewModelScope.launch {
+                val segs = communityApis.getSponsorSegments(video.id)
+                if (segs.isNotEmpty() && _playerState.value.video?.id == video.id) {
+                    _playerState.update { it.copy(sponsorSegments = segs) }
+                }
+            }
+        }
+        if (settings.value.rydEnabled) {
+            viewModelScope.launch {
+                val stats = communityApis.getReturnYouTubeDislike(video.id)
+                if (stats != null && _playerState.value.video?.id == video.id) {
+                    _playerState.update { it.copy(rydDislikeCount = stats.dislikes) }
+                }
+            }
+        }
+        if (settings.value.deArrowEnabled) {
+            viewModelScope.launch {
+                val deArrow = communityApis.getDeArrowOverride(video.id)
+                if (deArrow != null && _playerState.value.video?.id == video.id) {
+                    _playerState.update { st ->
+                        val cur = st.video ?: return@update st
+                        st.copy(
+                            video = cur.copy(
+                                title = deArrow.title ?: cur.title,
+                                thumbnailUrl = deArrow.thumbnailUrl ?: cur.thumbnailUrl,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
 
         viewModelScope.launch {
             repo.recordWatch(video)
@@ -552,6 +609,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    // --- Playlists ---
+
+    fun selectPlaylist(playlist: PlaylistEntity?) {
+        _selectedPlaylist.value = playlist
+        playlistVideosJob?.cancel()
+        if (playlist == null) {
+            _selectedPlaylistVideos.value = emptyList()
+            return
+        }
+        playlistVideosJob = viewModelScope.launch {
+            repo.observePlaylistVideos(playlist.id).collect { list ->
+                _selectedPlaylistVideos.value = list
+            }
+        }
+    }
+
+    fun createPlaylist(name: String, description: String = "") {
+        viewModelScope.launch {
+            repo.createPlaylist(name, description)
+            _toastMessage.value = "Created playlist \"$name\""
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            repo.deletePlaylist(playlistId)
+            _toastMessage.value = "Playlist deleted"
+        }
+    }
+
+    fun addToPlaylist(playlist: PlaylistEntity, video: VideoItem) {
+        viewModelScope.launch {
+            repo.addToPlaylist(playlist.id, video)
+            _toastMessage.value = "Added to \"${playlist.name}\""
+        }
+    }
+
+    fun removeFromPlaylist(playlistId: Long, videoId: String) {
+        viewModelScope.launch {
+            repo.removeFromPlaylist(playlistId, videoId)
+        }
+    }
+
+    // --- NewPipe subscription backup import/export ---
+
+    fun importNewPipeSubscriptionsJson(rawJson: String) {
+        viewModelScope.launch {
+            NewPipeSubscriptionCodec.importFromJson(rawJson).onSuccess { parsed ->
+                val count = repo.importSubscriptions(parsed)
+                _toastMessage.value = "Imported $count NewPipe subscriptions"
+                refreshSubscriptionsFeed()
+            }.onFailure { err ->
+                _toastMessage.value = "Import failed: ${err.message}"
+            }
+        }
+    }
+
+    fun exportNewPipeSubscriptionsJson(): String {
+        return NewPipeSubscriptionCodec.exportToJson(subscriptions.value)
+    }
+
     // --- Settings & yt-dlp updater ---
 
     fun setTheme(theme: ThemeOption) = viewModelScope.launch { settingsRepo.setTheme(theme) }
@@ -561,6 +679,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setEmbedSubtitles(enabled: Boolean) = viewModelScope.launch { settingsRepo.setEmbedSubtitles(enabled) }
     fun setBackgroundPlayback(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBackgroundPlayback(enabled) }
     fun setAutoPlayNext(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoPlayNext(enabled) }
+    fun setSponsorBlockEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setSponsorBlockEnabled(enabled) }
+    fun setRydEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setRydEnabled(enabled) }
+    fun setDeArrowEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setDeArrowEnabled(enabled) }
 
     fun updateYtDlp() {
         viewModelScope.launch {

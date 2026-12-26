@@ -8,8 +8,10 @@ import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -40,6 +42,8 @@ import io.github.ytfloss.ui.screens.HomeScreen
 import io.github.ytfloss.ui.screens.LibraryScreen
 import io.github.ytfloss.ui.screens.MusicScreen
 import io.github.ytfloss.ui.screens.PlayerScreen
+import io.github.ytfloss.ui.screens.PlaylistsScreen
+import io.github.ytfloss.ui.screens.SaveToPlaylistDialog
 import io.github.ytfloss.ui.screens.SearchScreen
 import io.github.ytfloss.ui.screens.SettingsScreen
 import io.github.ytfloss.ui.screens.ShortsScreen
@@ -139,7 +143,10 @@ private fun YtFlossAppRoot(
     val downloadsCount by viewModel.downloadsCount.collectAsState()
     val history by viewModel.history.collectAsState()
     val historyCount by viewModel.historyCount.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
     val playlistCount by viewModel.playlistCount.collectAsState()
+    val selectedPlaylist by viewModel.selectedPlaylist.collectAsState()
+    val selectedPlaylistVideos by viewModel.selectedPlaylistVideos.collectAsState()
     val watchLater by viewModel.watchLater.collectAsState()
     val watchLaterCount by viewModel.watchLaterCount.collectAsState()
     val likedVideos by viewModel.likedVideos.collectAsState()
@@ -153,8 +160,33 @@ private fun YtFlossAppRoot(
     val ytDlpUpdateStatus by viewModel.ytDlpUpdateStatus.collectAsState()
     val isUpdatingYtDlp by viewModel.isUpdatingYtDlp.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
+    var showSaveDialog by remember { mutableStateOf(false) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+
+    val importSubsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { jsonText ->
+                viewModel.importNewPipeSubscriptionsJson(jsonText)
+            }
+        }
+    }
+
+    val exportSubsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val payload = viewModel.exportNewPipeSubscriptionsJson()
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                Toast.makeText(context, "Exported NewPipe subscriptions", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     LaunchedEffect(toastMessage) {
         if (!toastMessage.isNullOrBlank()) {
             Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
@@ -255,6 +287,15 @@ private fun YtFlossAppRoot(
                                 onEmbedSubsChanged = viewModel::setEmbedSubtitles,
                                 onBackgroundPlaybackChanged = viewModel::setBackgroundPlayback,
                                 onAutoPlayNextChanged = viewModel::setAutoPlayNext,
+                                onSponsorBlockChanged = viewModel::setSponsorBlockEnabled,
+                                onRydChanged = viewModel::setRydEnabled,
+                                onDeArrowChanged = viewModel::setDeArrowEnabled,
+                                onImportNewPipeSubs = {
+                                    importSubsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                onExportNewPipeSubs = {
+                                    exportSubsLauncher.launch("yt-floss-newpipe-subscriptions.json")
+                                },
                                 onUpdateYtDlp = viewModel::updateYtDlp,
                                 onClearHistory = viewModel::clearHistory,
                             )
@@ -305,11 +346,18 @@ private fun YtFlossAppRoot(
                                 onDownloadClick = viewModel::openDownloadSheet,
                             )
 
-                            SubRoute.Playlists -> BucketListScreen(
-                                title = "Playlists",
-                                videos = watchLater,
-                                emptySubtitle = "Create and organize local playlists without an account.",
-                                onBack = { subRoute = SubRoute.None },
+                            SubRoute.Playlists -> PlaylistsScreen(
+                                playlists = playlists,
+                                selectedPlaylist = selectedPlaylist,
+                                selectedPlaylistVideos = selectedPlaylistVideos,
+                                onBack = {
+                                    viewModel.selectPlaylist(null)
+                                    subRoute = SubRoute.None
+                                },
+                                onSelectPlaylist = viewModel::selectPlaylist,
+                                onCreatePlaylist = viewModel::createPlaylist,
+                                onDeletePlaylist = viewModel::deletePlaylist,
+                                onRemoveVideo = viewModel::removeFromPlaylist,
                                 onVideoClick = { viewModel.playVideo(it) },
                                 onDownloadClick = viewModel::openDownloadSheet,
                             )

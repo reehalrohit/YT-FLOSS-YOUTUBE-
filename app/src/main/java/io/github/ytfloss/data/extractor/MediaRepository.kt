@@ -464,13 +464,41 @@ class MediaRepository(
         }
     }
 
+    suspend fun importSubscriptions(items: List<SubscriptionEntity>): Int {
+        items.forEach { sub ->
+            database.subscriptionDao().upsert(sub)
+            subscriptionsSnapshot.add(sub.channelUrl)
+        }
+        return items.size
+    }
+
     // --- Playlists ---
 
     fun observePlaylists(): Flow<List<PlaylistEntity>> = database.playlistDao().observePlaylists()
     fun observePlaylistCount(): Flow<Int> = database.playlistDao().observePlaylistCount()
 
+    fun observePlaylistVideos(playlistId: Long): Flow<List<VideoItem>> =
+        database.playlistDao().observeItems(playlistId).map { rows ->
+            rows.map {
+                VideoItem(
+                    id = it.videoId,
+                    url = it.url,
+                    title = it.title,
+                    channelName = it.channelName,
+                    channelUrl = it.channelUrl,
+                    thumbnailUrl = it.thumbnailUrl,
+                    durationSeconds = it.durationSeconds,
+                    viewCount = it.viewCount,
+                )
+            }
+        }
+
     suspend fun createPlaylist(name: String, description: String = ""): Long {
         return database.playlistDao().createPlaylist(PlaylistEntity(name = name, description = description))
+    }
+
+    suspend fun deletePlaylist(playlistId: Long) {
+        database.playlistDao().deletePlaylist(playlistId)
     }
 
     suspend fun addToPlaylist(playlistId: Long, video: VideoItem) {
@@ -487,6 +515,10 @@ class MediaRepository(
                 viewCount = video.viewCount,
             ),
         )
+    }
+
+    suspend fun removeFromPlaylist(playlistId: Long, videoId: String) {
+        database.playlistDao().removeItem(playlistId, videoId)
     }
 
     private fun DownloadEntity.toModel() = DownloadTask(

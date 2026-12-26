@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import io.github.ytfloss.data.community.CommunityApis
 import io.github.ytfloss.data.db.AppDatabase
 import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.data.extractor.NewPipeEngine
@@ -25,6 +26,8 @@ class YtFlossApplication : Application() {
         private set
     lateinit var ytDlpEngine: YtDlpEngine
         private set
+    lateinit var communityApis: CommunityApis
+        private set
     lateinit var mediaRepository: MediaRepository
         private set
 
@@ -36,6 +39,7 @@ class YtFlossApplication : Application() {
         settingsRepository = SettingsRepository(this)
         newPipeEngine = NewPipeEngine()
         ytDlpEngine = YtDlpEngine(this)
+        communityApis = CommunityApis()
         mediaRepository = MediaRepository(
             context = this,
             newPipeEngine = newPipeEngine,

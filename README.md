@@ -16,8 +16,11 @@ An open-source, privacy-respecting Android YouTube client inspired by the minima
   - **yt-dlp + FFmpeg**: high-resolution adaptive video merging (up to `2160p`), `M4A`/`MP3 320k` audio extraction, and optional embedded English subtitles.
   - **NewPipe Direct**: lightweight HTTP download for direct muxed/audio streams without spawning Python.
   - Live progress bars, ETA, cancel/remove controls, and in-app **yt-dlp binary updater** in Settings.
-- **Local-First Privacy**
+- **Local-First Privacy & Community Features**
   - No Google account, no ads, no analytics, no telemetry.
+  - **SponsorBlock** auto-skip, **Return YouTube Dislike**, and **DeArrow** titles/thumbnails (each toggleable in Settings).
+  - **Custom local playlists** (create, add/remove videos, delete) via Library → Playlists and Player → Save.
+  - **NewPipe subscription JSON import & export** (standard backup format).
   - Watch history, resume positions, subscriptions, Watch Later, Liked videos, Liked music, Saved Shorts, and download queue all live locally in **Room**.
   - Paste any `youtube.com`, `youtu.be`, `shorts`, or `music.youtube.com` link into Search or share it directly to **YT Floss** to stream or download.
 

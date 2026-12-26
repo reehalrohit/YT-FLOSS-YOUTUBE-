@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Download
@@ -141,7 +142,7 @@ fun LibraryScreen(
             }
             item(key = "row_playlists") {
                 LibraryRow(
-                    icon = Icons.Outlined.PlaylistPlay,
+                    icon = Icons.AutoMirrored.Outlined.PlaylistPlay,
                     title = "Playlists",
                     subtitle = "$playlistCount playlists",
                     onClick = onPlaylistsClick,

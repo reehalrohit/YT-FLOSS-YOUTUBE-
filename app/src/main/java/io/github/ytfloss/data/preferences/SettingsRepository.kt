@@ -22,6 +22,9 @@ data class UserSettings(
     val embedSubtitles: Boolean = true,
     val backgroundPlayback: Boolean = true,
     val autoPlayNext: Boolean = true,
+    val sponsorBlockEnabled: Boolean = true,
+    val rydEnabled: Boolean = true,
+    val deArrowEnabled: Boolean = false,
     val theme: ThemeOption = ThemeOption.OLED_BLACK,
 )
 
@@ -34,6 +37,9 @@ class SettingsRepository(private val context: Context) {
         val EMBED_SUBS = booleanPreferencesKey("embed_subtitles")
         val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
+        val SPONSOR_BLOCK = booleanPreferencesKey("sponsor_block_enabled")
+        val RYD = booleanPreferencesKey("ryd_enabled")
+        val DEARROW = booleanPreferencesKey("dearrow_enabled")
         val THEME = stringPreferencesKey("theme")
     }
 
@@ -50,6 +56,9 @@ class SettingsRepository(private val context: Context) {
             embedSubtitles = prefs[Keys.EMBED_SUBS] ?: true,
             backgroundPlayback = prefs[Keys.BACKGROUND_PLAYBACK] ?: true,
             autoPlayNext = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
+            sponsorBlockEnabled = prefs[Keys.SPONSOR_BLOCK] ?: true,
+            rydEnabled = prefs[Keys.RYD] ?: true,
+            deArrowEnabled = prefs[Keys.DEARROW] ?: false,
             theme = prefs[Keys.THEME]
                 ?.let { id -> ThemeOption.entries.firstOrNull { it.id == id } }
                 ?: ThemeOption.OLED_BLACK,
@@ -82,6 +91,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAutoPlayNext(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_PLAY_NEXT] = enabled }
+    }
+
+    suspend fun setSponsorBlockEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPONSOR_BLOCK] = enabled }
+    }
+
+    suspend fun setRydEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RYD] = enabled }
+    }
+
+    suspend fun setDeArrowEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DEARROW] = enabled }
     }
 
     suspend fun setTheme(theme: ThemeOption) {

@@ -89,6 +89,8 @@ fun PlayerScreen(
     isLiked: Boolean,
     isWatchLater: Boolean,
     isSubscribed: Boolean,
+    sponsorSegmentsCount: Int = 0,
+    rydDislikeCount: Long = -1L,
     comments: List<CommentItem>,
     isLoadingComments: Boolean,
     onBack: () -> Unit,
@@ -97,6 +99,7 @@ fun PlayerScreen(
     onSwitchEngine: (StreamEngine) -> Unit,
     onToggleLike: () -> Unit,
     onToggleWatchLater: () -> Unit,
+    onOpenSaveDialog: () -> Unit = onToggleWatchLater,
     onToggleSubscribe: () -> Unit,
     onOpenDownload: (VideoItem) -> Unit,
     onLoadComments: () -> Unit,
@@ -431,7 +434,8 @@ fun PlayerScreen(
                                     contentDescription = "Dislike",
                                     modifier = Modifier.size(18.dp),
                                 )
-                                val dislikes = Formatters.formatCount(details?.dislikeCount ?: -1L)
+                                val dislikesVal = if (rydDislikeCount >= 0L) rydDislikeCount else (details?.dislikeCount ?: -1L)
+                                val dislikes = Formatters.formatCount(dislikesVal)
                                 if (dislikes.isNotBlank()) {
                                     Spacer(Modifier.width(5.dp))
                                     Text(dislikes, style = MaterialTheme.typography.labelLarge)
@@ -443,8 +447,16 @@ fun PlayerScreen(
                     PlayerActionPill(
                         icon = if (isWatchLater) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         label = if (isWatchLater) "Saved" else "Save",
-                        onClick = onToggleWatchLater,
+                        onClick = onOpenSaveDialog,
                     )
+
+                    if (sponsorSegmentsCount > 0) {
+                        PlayerActionPill(
+                            icon = Icons.Outlined.SwapHoriz,
+                            label = "SponsorBlock ($sponsorSegmentsCount)",
+                            onClick = {},
+                        )
+                    }
 
                     PlayerActionPill(
                         icon = Icons.Outlined.Download,
