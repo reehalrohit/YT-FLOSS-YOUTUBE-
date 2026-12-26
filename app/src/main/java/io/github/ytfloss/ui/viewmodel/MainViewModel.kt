@@ -6,8 +6,11 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import coil.imageLoader
 import io.github.ytfloss.data.model.UserControlHelpers
+import io.github.ytfloss.security.YouTubeAccountState
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -287,6 +290,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _crashReports = MutableStateFlow<List<CrashReportEntry>>(emptyList())
     val crashReports: StateFlow<List<CrashReportEntry>> = _crashReports.asStateFlow()
+
+    val accountState: StateFlow<YouTubeAccountState> = app.cookieStore.accountState
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -1628,6 +1633,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _crashReports.value = emptyList()
             _toastMessage.value = "Crash reports cleared"
         }
+    }
+
+    // --- Optional YouTube / Google Account (Encrypted Local Cookies) ---
+
+    fun saveAccountCookiesFromRaw(raw: String, methodLabel: String = "Cookies"): Boolean {
+        val result = app.cookieStore.saveFromRawInput(raw, methodLabel)
+        return result.fold(
+            onSuccess = { state ->
+                repo.clearStreamCache()
+                HomeFeedCache.clear(app)
+                _toastMessage.value = if (state.hasAuthCookies) {
+                    "Signed in (${state.cookieCount} encrypted cookies)"
+                } else {
+                    "Saved ${state.cookieCount} cookies (no auth session cookie found)"
+                }
+                true
+            },
+            onFailure = { err ->
+                _toastMessage.value = err.message ?: "Invalid cookies"
+                false
+            },
+        )
+    }
+
+    fun signOutAccount() {
+        app.cookieStore.signOut()
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies(null)
+            cm.flush()
+        }
+        runCatching {
+            WebStorage.getInstance().deleteAllData()
+        }
+        repo.clearStreamCache()
+        HomeFeedCache.clear(app)
+        _toastMessage.value = "Signed out & cookies wiped"
     }
 
     // --- Sleep Timer & Loop ---

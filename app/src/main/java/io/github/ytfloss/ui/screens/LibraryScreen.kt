@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.TasteProfileSummary
 import io.github.ytfloss.data.model.StreamEngine
+import io.github.ytfloss.security.YouTubeAccountState
 import io.github.ytfloss.ui.components.FlowBrandTopBar
 
 @Composable
@@ -59,6 +61,7 @@ fun LibraryScreen(
     ytDlpVersion: String?,
     tasteProfile: TasteProfileSummary = TasteProfileSummary(emptyList(), emptyList(), 0),
     crashReportsCount: Int = 0,
+    accountState: YouTubeAccountState = YouTubeAccountState(),
     onHistoryClick: () -> Unit,
     onPlaylistsClick: () -> Unit,
     onWatchLaterClick: () -> Unit,
@@ -67,6 +70,7 @@ fun LibraryScreen(
     onDownloadsClick: () -> Unit,
     onSavedShortsClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onAccountClick: () -> Unit = {},
     onCrashReportsClick: () -> Unit = {},
     onAboutClick: () -> Unit = {},
 ) {
@@ -226,6 +230,18 @@ fun LibraryScreen(
                     title = "Appearance & Themes",
                     subtitle = "OLED Black and 6 more themes",
                     onClick = onSettingsClick,
+                )
+            }
+            item(key = "row_account") {
+                LibraryRow(
+                    icon = Icons.Outlined.AccountCircle,
+                    title = "YouTube Account",
+                    subtitle = if (accountState.isSignedIn) {
+                        "Signed in (${accountState.methodLabel} • ${accountState.cookieCount} cookies)"
+                    } else {
+                        "Optional Google sign-in or cookies.txt"
+                    },
+                    onClick = onAccountClick,
                 )
             }
             item(key = "row_settings") {

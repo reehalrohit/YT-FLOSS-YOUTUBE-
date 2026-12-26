@@ -19,6 +19,7 @@ import io.github.ytfloss.data.extractor.YtDlpEngine
 import io.github.ytfloss.data.preferences.SettingsRepository
 import io.github.ytfloss.security.CrashReporter
 import io.github.ytfloss.security.SignatureVerifier
+import io.github.ytfloss.security.YouTubeCookieStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,8 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
     lateinit var database: AppDatabase
         private set
     lateinit var settingsRepository: SettingsRepository
+        private set
+    lateinit var cookieStore: YouTubeCookieStore
         private set
     lateinit var newPipeEngine: NewPipeEngine
         private set
@@ -57,8 +60,13 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
 
         database = AppDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
+        cookieStore = YouTubeCookieStore(this)
+        OkHttpNewPipeDownloader.cookieHeaderProvider = { url -> cookieStore.cookieHeaderForUrl(url) }
         newPipeEngine = NewPipeEngine()
-        ytDlpEngine = YtDlpEngine(this)
+        ytDlpEngine = YtDlpEngine(
+            context = this,
+            cookiesFileProvider = { cookieStore.getRuntimeNetscapeFile() },
+        )
         communityApis = CommunityApis()
         lrclibClient = LrclibClient()
         updateChecker = UpdateChecker()
@@ -69,9 +77,10 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
             database = database,
         )
 
-        // Warm up NewPipeExtractor with the user's saved content region on verified builds
+        // Load encrypted YouTube cookies & warm up NewPipeExtractor on verified builds
         if (isOfficialRelease) {
             appScope.launch {
+                runCatching { cookieStore.loadFromDisk() }
                 val savedCountry = runCatching {
                     settingsRepository.settingsFlow.first().contentCountry
                 }.getOrDefault("IN")

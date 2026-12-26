@@ -25,7 +25,10 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.util.Locale
 
-class YtDlpEngine(private val context: Context) {
+class YtDlpEngine(
+    private val context: Context,
+    private val cookiesFileProvider: (() -> File?)? = null,
+) {
 
     @Volatile
     private var initialized = false
@@ -77,6 +80,9 @@ class YtDlpEngine(private val context: Context) {
                 addOption("--dump-single-json")
                 addOption("--no-playlist")
                 addOption("--no-warnings")
+                cookiesFileProvider?.invoke()?.takeIf { it.exists() && it.length() > 0L }?.let { cookiesFile ->
+                    addOption("--cookies", cookiesFile.absolutePath)
+                }
             }
             val resp = YoutubeDL.getInstance().execute(req, null, null)
             parseYtDlpJson(resp.out, url)
@@ -217,6 +223,9 @@ class YtDlpEngine(private val context: Context) {
             request.addOption("--no-mtime")
             request.addOption("--newline")
             request.addOption("-o", template)
+            cookiesFileProvider?.invoke()?.takeIf { it.exists() && it.length() > 0L }?.let { cookiesFile ->
+                request.addOption("--cookies", cookiesFile.absolutePath)
+            }
 
             if (mode == DownloadMode.AUDIO) {
                 if (ffmpegReady) {

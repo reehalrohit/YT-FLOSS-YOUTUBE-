@@ -66,6 +66,7 @@ import io.github.ytfloss.ui.components.DownloadBottomSheet
 import io.github.ytfloss.ui.components.FlowBottomNavigationBar
 import io.github.ytfloss.ui.components.MiniPlayerBar
 import io.github.ytfloss.ui.screens.AboutScreen
+import io.github.ytfloss.ui.screens.AccountSignInScreen
 import io.github.ytfloss.ui.screens.BucketListScreen
 import io.github.ytfloss.ui.screens.ChannelScreen
 import io.github.ytfloss.ui.screens.CrashReportsScreen
@@ -96,6 +97,7 @@ private sealed interface SubRoute {
     data object Search : SubRoute
     data object Downloads : SubRoute
     data object Settings : SubRoute
+    data object Account : SubRoute
     data object CrashReports : SubRoute
     data object About : SubRoute
     data object History : SubRoute
@@ -385,6 +387,7 @@ private fun YtFlossAppRoot(
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val crashReports by viewModel.crashReports.collectAsState()
+    val accountState by viewModel.accountState.collectAsState()
     val pendingChannelUrl by viewModel.pendingChannelUrl.collectAsState()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsState()
     val sleepAtEndOfMedia by viewModel.sleepAtEndOfMedia.collectAsState()
@@ -575,6 +578,7 @@ private fun YtFlossAppRoot(
                         isCheckingUpdate = isCheckingUpdate,
                         updateDownloadProgress = updateDownloadProgress,
                         crashReportsCount = crashReports.size,
+                        accountState = accountState,
                         onBack = { subRoute = SubRoute.None },
                         onThemeSelected = viewModel::setTheme,
                         onStartTabSelected = viewModel::setDefaultStartTab,
@@ -619,6 +623,8 @@ private fun YtFlossAppRoot(
                         onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
                         onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
                         onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                        onOpenAccount = { subRoute = SubRoute.Account },
+                        onSignOutAccount = viewModel::signOutAccount,
                         onOpenCrashReports = {
                             viewModel.refreshCrashReports()
                             subRoute = SubRoute.CrashReports
@@ -636,6 +642,13 @@ private fun YtFlossAppRoot(
                         onClearSearchHistory = viewModel::clearSearchHistory,
                         onClearCaches = viewModel::clearAllCaches,
                         onResetDefaults = viewModel::resetAllSettings,
+                    )
+
+                    SubRoute.Account -> AccountSignInScreen(
+                        accountState = accountState,
+                        onBack = { subRoute = SubRoute.None },
+                        onSaveCookiesRaw = viewModel::saveAccountCookiesFromRaw,
+                        onSignOut = viewModel::signOutAccount,
                     )
 
                     SubRoute.CrashReports -> CrashReportsScreen(
@@ -820,6 +833,7 @@ private fun YtFlossAppRoot(
                             ytDlpVersion = ytDlpVersion,
                             tasteProfile = tasteProfile,
                             crashReportsCount = crashReports.size,
+                            accountState = accountState,
                             onHistoryClick = { subRoute = SubRoute.History },
                             onPlaylistsClick = { subRoute = SubRoute.Playlists },
                             onWatchLaterClick = { subRoute = SubRoute.WatchLater },
@@ -828,6 +842,7 @@ private fun YtFlossAppRoot(
                             onDownloadsClick = { subRoute = SubRoute.Downloads },
                             onSavedShortsClick = { subRoute = SubRoute.SavedShorts },
                             onSettingsClick = { subRoute = SubRoute.Settings },
+                            onAccountClick = { subRoute = SubRoute.Account },
                             onCrashReportsClick = {
                                 viewModel.refreshCrashReports()
                                 subRoute = SubRoute.CrashReports

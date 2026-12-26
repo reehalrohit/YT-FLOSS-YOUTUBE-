@@ -45,6 +45,13 @@ class OkHttpNewPipeDownloader(
             }
         }
 
+        val hasCookieHeader = headers.keys.any { it.equals("Cookie", ignoreCase = true) && !headers[it].isNullOrEmpty() }
+        if (!hasCookieHeader) {
+            cookieHeaderProvider?.invoke(url)?.takeIf { it.isNotBlank() }?.let { cookieVal ->
+                okRequestBuilder.addHeader("Cookie", cookieVal)
+            }
+        }
+
         client.newCall(okRequestBuilder.build()).execute().use { response ->
             if (response.code == 429) {
                 throw ReCaptchaException("reCaptcha Challenge requested", url)
@@ -64,6 +71,9 @@ class OkHttpNewPipeDownloader(
     companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+        @Volatile
+        var cookieHeaderProvider: ((url: String) -> String?)? = null
 
         /**
          * Single shared OkHttpClient across extraction, API calls, Coil, and downloads

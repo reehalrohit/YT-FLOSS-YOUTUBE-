@@ -292,7 +292,7 @@ fun AboutScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "• No Google account, ads, trackers, or analytics.\n" +
+                            text = "• No Google account required — optional encrypted WebView / cookies sign-in is strictly local-only (AES-256-GCM).\n" +
                                 "• HTTPS enforced for all network traffic (loopback localhost preserved for local SponsorBlock).\n" +
                                 "• Signing certificate verification blocks unofficial repackaged APKs.\n" +
                                 "• Crash logs are strictly local-only and never uploaded automatically.",

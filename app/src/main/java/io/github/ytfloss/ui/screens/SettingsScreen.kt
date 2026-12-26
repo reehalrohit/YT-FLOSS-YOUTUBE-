@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
@@ -57,6 +58,7 @@ import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.ThemeOption
 import io.github.ytfloss.data.model.VideoCodecPreference
 import io.github.ytfloss.data.preferences.UserSettings
+import io.github.ytfloss.security.YouTubeAccountState
 import io.github.ytfloss.ui.components.FlowFilterChipRow
 import io.github.ytfloss.ui.theme.colorSchemeFor
 
@@ -70,6 +72,7 @@ fun SettingsScreen(
     isCheckingUpdate: Boolean = false,
     updateDownloadProgress: Float? = null,
     crashReportsCount: Int = 0,
+    accountState: YouTubeAccountState = YouTubeAccountState(),
     onBack: () -> Unit,
     onThemeSelected: (ThemeOption) -> Unit,
     onStartTabSelected: (String) -> Unit = {},
@@ -114,6 +117,8 @@ fun SettingsScreen(
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onDownloadUpdate: (ReleaseInfo) -> Unit = {},
+    onOpenAccount: () -> Unit = {},
+    onSignOutAccount: () -> Unit = {},
     onOpenCrashReports: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onImportNewPipeSubs: () -> Unit,
@@ -382,6 +387,31 @@ fun SettingsScreen(
             // 6. Privacy, Keyword Filter & Data Control
             item(key = "privacy_filters") {
                 SettingsSection(title = "Privacy, Filters & Data") {
+                    Text("YouTube / Google Account (Optional)", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (accountState.isSignedIn) {
+                            "Signed in via ${accountState.methodLabel} (${accountState.cookieCount} encrypted cookies)"
+                        } else {
+                            "Not signed in — sign in via Google WebView or cookies.txt"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (accountState.isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = onOpenAccount, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.AccountCircle, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (accountState.isSignedIn) "Manage" else "Sign In / Cookies", maxLines = 1)
+                        }
+                        if (accountState.isSignedIn) {
+                            OutlinedButton(onClick = onSignOutAccount, modifier = Modifier.weight(1f)) {
+                                Text("Sign Out", maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     ToggleRow("Incognito: pause watch history", settings.pauseWatchHistory, onPauseWatchHistoryChanged)
                     ToggleRow("Pause search history", settings.pauseSearchHistory, onPauseSearchHistoryChanged)
                     ToggleRow("Block screenshots & recents preview", settings.secureScreenEnabled, onSecureScreenChanged)

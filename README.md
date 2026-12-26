@@ -81,7 +81,8 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 - **DeArrow:** optional non-clickbait titles and thumbnail frame replacements *(off by default; toggle in Settings)*.
 
 ### Security, Privacy & Diagnostics
-- **No Google account, no ads, no analytics, no telemetry.**
+- **No Google account required, no ads, no analytics, no telemetry.**
+- **Optional YouTube / Google Account sign-in:** sign in via an isolated HTTPS-only in-app WebView or import/paste `cookies.txt` (Netscape), JSON (Cookie-Editor), or raw `Cookie:` header. Cookies are encrypted on-device with **Android Keystore (AES-256-GCM)** inside `noBackupFilesDir`, excluded from backups & crash logs, and sent strictly over HTTPS to YouTube / `yt-dlp`.
 - **HTTPS enforced** globally via `network_security_config.xml` and URL sanitization (loopback `localhost` preserved for local SponsorBlock).
 - **Release APK signing verification** hard-blocks tampered or re-signed unofficial APKs.
 - **Optional `FLAG_SECURE` toggle** in Settings to block screenshots and hide the app preview in Recents.
