@@ -219,16 +219,18 @@ class YouTubeInnerTubeClient(
         private val BUILTIN_PLAYLIST_IDS = setOf("WL", "LL", "LM", "RDMM")
 
         fun isLoggedOutResponse(root: JsonObject): Boolean {
-            val serviceParams = root["responseContext"]?.objOrNull()
-                ?.get("serviceTrackingParams") as? JsonArray ?: return false
+            val responseCtx = root["responseContext"]?.objOrNull() ?: return false
+            if (responseCtx["mainAppWebResponseContext"]?.objOrNull()?.get("loggedOut")?.jsonPrimitive?.booleanOrNull == true) {
+                return true
+            }
+            val serviceParams = responseCtx["serviceTrackingParams"] as? JsonArray ?: return false
             return serviceParams.any { entry ->
                 val params = entry.objOrNull()?.get("params") as? JsonArray ?: return@any false
                 params.any { p ->
                     val po = p.objOrNull() ?: return@any false
                     po.str("key") == "logged_in" && po.str("value") == "0"
                 }
-            } || (root["responseContext"]?.objOrNull()?.get("mainAppWebResponseContext")
-                ?.objOrNull()?.get("loggedOut")?.jsonPrimitive?.booleanOrNull == true)
+            }
         }
 
         fun extractContinuationToken(root: JsonObject): String? {
