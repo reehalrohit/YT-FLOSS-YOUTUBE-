@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.ytfloss"
         minSdk = 24
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 2
-        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.1.1"
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 3
+        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -25,6 +25,11 @@ android {
         ndk {
             abiFilters += listOf("x86", "x86_64", "armeabi-v7a", "arm64-v8a")
         }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     val keystorePath = System.getenv("KEYSTORE_PATH") ?: (project.findProperty("KEYSTORE_PATH") as? String)
@@ -59,6 +64,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo {
+                include = false
+            }
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -93,6 +101,8 @@ android {
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "META-INF/DEPENDENCIES",
                 "META-INF/INDEX.LIST",
+                "META-INF/*.version",
+                "META-INF/jsoup/LICENSE",
             )
         }
     }

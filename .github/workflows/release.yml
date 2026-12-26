@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
+        description: 'Release tag (e.g. v0.1.2)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.1.2'
 
 permissions:
   contents: write
@@ -55,7 +55,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Run unit tests & build signed release APKs
+      - name: Run unit tests & build release APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -66,18 +66,43 @@ jobs:
             -PversionCode="${{ steps.version.outputs.code }}" \
             testDebugUnitTest assembleRelease
 
-      - name: Rename APKs and generate SHA-256 checksums
+      - name: Align, re-sign (V1+V2+V3), verify & generate SHA-256 checksums
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+
           mkdir -p release-assets
           TAG="${{ steps.version.outputs.tag }}"
           for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
             SRC="app/build/outputs/apk/release/app-${abi}-release.apk"
             if [ -f "$SRC" ]; then
               if [ "$abi" = "universal" ]; then
-                cp "$SRC" "release-assets/yt-floss-${TAG}.apk"
+                OUT="release-assets/yt-floss-${TAG}.apk"
               else
-                cp "$SRC" "release-assets/yt-floss-${TAG}-${abi}.apk"
+                OUT="release-assets/yt-floss-${TAG}-${abi}.apk"
               fi
+              TMP_ALIGNED="$RUNNER_TEMP/${abi}-aligned.apk"
+              "$ZIPALIGN" -p -f 4 "$SRC" "$TMP_ALIGNED"
+              "$APKSIGNER" sign \
+                --ks "$KEYSTORE_PATH" \
+                --ks-pass "pass:$KEYSTORE_PASSWORD" \
+                --ks-key-alias "$KEY_ALIAS" \
+                --key-pass "pass:$KEY_PASSWORD" \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
+                --v3-signing-enabled true \
+                --v4-signing-enabled false \
+                --min-sdk-version 21 \
+                --out "$OUT" \
+                "$TMP_ALIGNED"
+              rm -f "$TMP_ALIGNED"
+              echo "=== Verifying $OUT ==="
+              "$APKSIGNER" verify --min-sdk-version 21 --print-certs "$OUT"
             fi
           done
           (cd release-assets && sha256sum *.apk > checksums.txt)
