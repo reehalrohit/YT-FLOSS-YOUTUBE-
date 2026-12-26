@@ -44,6 +44,13 @@ jobs:
         with:
           gradle-version: '8.8'
 
+      - name: Run unit tests & build unsigned release APKs
+        run: |
+          gradle --no-daemon \
+            -PversionName="${{ steps.version.outputs.version }}" \
+            -PversionCode="${{ steps.version.outputs.code }}" \
+            testDebugUnitTest assembleRelease
+
       - name: Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -55,18 +62,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Run unit tests & build release APKs
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          gradle --no-daemon \
-            -PversionName="${{ steps.version.outputs.version }}" \
-            -PversionCode="${{ steps.version.outputs.code }}" \
-            testDebugUnitTest assembleRelease
-
-      - name: Align, re-sign (V1+V2+V3), verify & generate SHA-256 checksums
+      - name: Align, sign (V2+V3 only, Android 7.0+), verify & generate SHA-256 checksums
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -79,7 +75,10 @@ jobs:
           mkdir -p release-assets
           TAG="${{ steps.version.outputs.tag }}"
           for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
-            SRC="app/build/outputs/apk/release/app-${abi}-release.apk"
+            SRC="app/build/outputs/apk/release/app-${abi}-release-unsigned.apk"
+            if [ ! -f "$SRC" ]; then
+              SRC="app/build/outputs/apk/release/app-${abi}-release.apk"
+            fi
             if [ -f "$SRC" ]; then
               if [ "$abi" = "universal" ]; then
                 OUT="release-assets/yt-floss-${TAG}.apk"
@@ -93,16 +92,16 @@ jobs:
                 --ks-pass "pass:$KEYSTORE_PASSWORD" \
                 --ks-key-alias "$KEY_ALIAS" \
                 --key-pass "pass:$KEY_PASSWORD" \
-                --v1-signing-enabled true \
+                --v1-signing-enabled false \
                 --v2-signing-enabled true \
                 --v3-signing-enabled true \
                 --v4-signing-enabled false \
-                --min-sdk-version 21 \
+                --min-sdk-version 24 \
                 --out "$OUT" \
                 "$TMP_ALIGNED"
               rm -f "$TMP_ALIGNED"
               echo "=== Verifying $OUT ==="
-              "$APKSIGNER" verify --min-sdk-version 21 --print-certs "$OUT"
+              "$APKSIGNER" verify --verbose --min-sdk-version 24 --print-certs "$OUT"
             fi
           done
           (cd release-assets && sha256sum *.apk > checksums.txt)
