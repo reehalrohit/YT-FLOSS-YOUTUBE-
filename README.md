@@ -59,7 +59,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 
 ### Interface & Themes
 - Minimalist **AMOLED-first UI** built with Jetpack Compose and Material 3, inspired by [Flow-Tube/Flow](https://github.com/Flow-Tube/Flow).
-- **7 selectable themes:** OLED Black *(default)*, Dark Slate, Ocean Blue, Crimson Dark, Forest Night, Sunset Ember, and Clean Light.
+- **21 selectable themes** with `All / Dark / Light` filter chips: **4 AMOLED** (`OLED Black` *(default)*, `OLED Red`, `OLED Cyan`, `OLED Gold`), **13 Dark** (`Dark Slate`, `Ocean Blue`, `Crimson`, `Forest`, `Sunset`, `Amethyst`, `Dracula`, `Catppuccin`, `Nord`, `Gruvbox`, `Tokyo Night`, `Rosé Pine`, `Graphite`), and **4 Light** (`Clean Light`, `Sepia`, `Frost Light`, `Sakura`).
 - **5-tab navigation** (`Home`, `Shorts`, `Music`, `Subs`, `Library`) with rounded capsule active indicators, **stale-while-revalidate Home cache** for instant cold starts, and a **persistent floating mini-player**.
 - Full-width rounded video cards, bordered pill filter chips (including **Live**), horizontal **Continue Watching** shelf, quick-access circular subscription avatars, channel tabs (`Videos`, `Shorts`, `Live`, `Playlists`), paged search with Load More, vertical-paging Shorts feed with next-Short prefetch, Music Hub, and Library overview.
 - Adaptive launcher icon with **Android 13+ monochrome themed icon** support.

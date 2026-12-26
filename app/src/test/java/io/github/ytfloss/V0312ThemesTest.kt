@@ -1,0 +1,56 @@
+package io.github.ytfloss
+
+import io.github.ytfloss.data.community.AppChangelog
+import io.github.ytfloss.data.model.ThemeOption
+import io.github.ytfloss.ui.theme.colorSchemeFor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class V0312ThemesTest {
+
+    @Test
+    fun `ThemeOption has 21 curated themes with unique ids and labels`() {
+        val entries = ThemeOption.entries
+        assertEquals(21, entries.size)
+        assertEquals(entries.size, entries.map { it.id }.toSet().size)
+        assertEquals(entries.size, entries.map { it.label }.toSet().size)
+        for (option in entries) {
+            assertTrue("Blank id on $option", option.id.isNotBlank())
+            assertTrue("Blank label on $option", option.label.isNotBlank())
+            assertTrue("Blank description on $option", option.description.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `ThemeOption dark and light counts match expected split`() {
+        val darkCount = ThemeOption.entries.count { !it.isLight }
+        val lightCount = ThemeOption.entries.count { it.isLight }
+        assertEquals(17, darkCount)
+        assertEquals(4, lightCount)
+        assertTrue(ThemeOption.LIGHT.isLight)
+        assertTrue(ThemeOption.SEPIA_PAPER.isLight)
+        assertTrue(ThemeOption.SKY_LIGHT.isLight)
+        assertTrue(ThemeOption.SAKURA_LIGHT.isLight)
+        assertFalse(ThemeOption.OLED_BLACK.isLight)
+    }
+
+    @Test
+    fun `colorSchemeFor returns valid distinct palette for every theme`() {
+        val backgroundsByPrimary = ThemeOption.entries.map { option ->
+            val scheme = colorSchemeFor(option)
+            assertNotEquals("Background equals primary for $option", scheme.background, scheme.primary)
+            assertNotEquals("Background equals onBackground for $option", scheme.background, scheme.onBackground)
+            Triple(option.id, scheme.background.value, scheme.primary.value)
+        }
+        assertEquals(21, backgroundsByPrimary.map { it.second to it.third }.toSet().size)
+    }
+
+    @Test
+    fun `AppChangelog lists v0_3_12 first`() {
+        assertEquals("v0.3.12", AppChangelog.entries.first().version)
+        assertTrue(AppChangelog.entries.first().highlights.isNotEmpty())
+    }
+}

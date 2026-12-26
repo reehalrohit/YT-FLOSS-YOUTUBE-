@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.ReleaseInfo
@@ -183,14 +184,38 @@ fun SettingsScreen(
         ) {
             // 1. Appearance, Tabs & Layout Control
             item(key = "themes_layout") {
+                var themeFilter by remember { mutableStateOf("All") }
+                val allCount = ThemeOption.entries.size
+                val darkCount = ThemeOption.entries.count { !it.isLight }
+                val lightCount = ThemeOption.entries.count { it.isLight }
+                val themeFilterOptions = listOf(
+                    "All" to "All ($allCount)",
+                    "Dark" to "Dark ($darkCount)",
+                    "Light" to "Light ($lightCount)",
+                )
+                val filteredThemes = remember(themeFilter) {
+                    when (themeFilter) {
+                        "Dark" -> ThemeOption.entries.filter { !it.isLight }
+                        "Light" -> ThemeOption.entries.filter { it.isLight }
+                        else -> ThemeOption.entries
+                    }
+                }
                 SettingsSection(title = "Appearance & Layout") {
+                    FlowFilterChipRow(
+                        chips = themeFilterOptions.map { it.second },
+                        selectedChip = themeFilterOptions.firstOrNull { it.first == themeFilter }?.second ?: "All ($allCount)",
+                        onChipSelected = { label ->
+                            themeFilterOptions.firstOrNull { it.second == label }?.let { themeFilter = it.first }
+                        },
+                    )
+                    Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(ThemeOption.entries) { option ->
+                        items(filteredThemes, key = { it.id }) { option ->
                             val preview = colorSchemeFor(option)
                             val selected = option == settings.theme
                             Column(
                                 modifier = Modifier
-                                    .width(86.dp)
+                                    .width(92.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (selected) 1f else 0.35f))
                                     .border(
@@ -215,10 +240,21 @@ fun SettingsScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                Text(option.label.substringBefore(" "), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "${settings.theme.label} — ${settings.theme.description}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(12.dp))
                     Text("Default start tab", style = MaterialTheme.typography.titleSmall)
                     val tabOptions = listOf("home" to "Home", "subs" to "Subs", "music" to "Music", "library" to "Library")

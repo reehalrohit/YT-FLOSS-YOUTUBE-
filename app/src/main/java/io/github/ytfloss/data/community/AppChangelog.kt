@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.12",
+            title = "21 Curated Material 3 Themes",
+            highlights = listOf(
+                "Expanded from 7 to 21 handcrafted themes: 17 dark (including 4 true-black AMOLED options) and 4 light themes",
+                "New AMOLED themes: OLED Red, OLED Cyan, and OLED Gold alongside classic OLED Black",
+                "New dark palettes: Amethyst, Dracula, Catppuccin Mocha, Nord, Gruvbox, Tokyo Night, Rosé Pine & Graphite",
+                "New light palettes: Sepia, Frost Light & Sakura with automatic light/dark status bar icons",
+                "Categorized All / Dark / Light theme filter chips with full theme names & descriptions in Settings",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.11",
             title = "Update Popup, Changelog, Permissions & Background Reliability",
             highlights = listOf(

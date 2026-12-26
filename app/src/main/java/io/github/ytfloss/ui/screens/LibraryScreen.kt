@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.TasteProfileSummary
 import io.github.ytfloss.data.model.StreamEngine
+import io.github.ytfloss.data.model.ThemeOption
 import io.github.ytfloss.security.YouTubeAccountState
 import io.github.ytfloss.ui.components.FlowBrandTopBar
 import io.github.ytfloss.ui.viewmodel.AccountSyncState
@@ -231,7 +232,7 @@ fun LibraryScreen(
                 LibraryRow(
                     icon = Icons.Outlined.Palette,
                     title = "Appearance & Themes",
-                    subtitle = "OLED Black and 6 more themes",
+                    subtitle = "${ThemeOption.entries.size} themes (AMOLED, dark & light)",
                     onClick = onSettingsClick,
                 )
             }

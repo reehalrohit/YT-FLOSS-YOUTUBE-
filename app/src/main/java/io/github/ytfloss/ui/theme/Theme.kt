@@ -53,6 +53,42 @@ private fun darkPalette(
     onError = Color.Black,
 )
 
+private fun lightPalette(
+    background: Color,
+    surface: Color,
+    surfaceVariant: Color,
+    surfaceHigh: Color,
+    primary: Color,
+    onPrimary: Color,
+    outline: Color,
+    onBackground: Color = Color(0xFF111111),
+    onSurfaceVariant: Color = Color(0xFF5F5F5F),
+): ColorScheme = lightColorScheme(
+    primary = primary,
+    onPrimary = onPrimary,
+    primaryContainer = surfaceHigh,
+    onPrimaryContainer = onBackground,
+    secondary = primary.copy(alpha = 0.85f),
+    onSecondary = onPrimary,
+    secondaryContainer = surfaceHigh,
+    onSecondaryContainer = onBackground,
+    background = background,
+    onBackground = onBackground,
+    surface = surface,
+    onSurface = onBackground,
+    surfaceVariant = surfaceVariant,
+    onSurfaceVariant = onSurfaceVariant,
+    surfaceContainerLowest = surface,
+    surfaceContainerLow = surface,
+    surfaceContainer = surfaceVariant,
+    surfaceContainerHigh = surfaceHigh,
+    surfaceContainerHighest = surfaceHigh.copy(alpha = 0.92f),
+    outline = outline,
+    outlineVariant = outline.copy(alpha = 0.6f),
+    error = Color(0xFFD32F2F),
+    onError = Color.White,
+)
+
 fun colorSchemeFor(option: ThemeOption): ColorScheme = when (option) {
     ThemeOption.OLED_BLACK -> darkPalette(
         background = Color(0xFF000000),
@@ -62,6 +98,36 @@ fun colorSchemeFor(option: ThemeOption): ColorScheme = when (option) {
         primary = Color(0xFFFFFFFF),
         onPrimary = Color(0xFF000000),
         outline = Color(0xFF2E2E2E),
+    )
+
+    ThemeOption.OLED_CRIMSON -> darkPalette(
+        background = Color(0xFF000000),
+        surface = Color(0xFF0A0A0A),
+        surfaceVariant = Color(0xFF161314),
+        surfaceHigh = Color(0xFF261D1F),
+        primary = Color(0xFFFF3B4E),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFF332225),
+    )
+
+    ThemeOption.OLED_CYAN -> darkPalette(
+        background = Color(0xFF000000),
+        surface = Color(0xFF070C0E),
+        surfaceVariant = Color(0xFF10191D),
+        surfaceHigh = Color(0xFF1A2930),
+        primary = Color(0xFF00E5FF),
+        onPrimary = Color(0xFF001A1F),
+        outline = Color(0xFF1F3840),
+    )
+
+    ThemeOption.OLED_GOLD -> darkPalette(
+        background = Color(0xFF000000),
+        surface = Color(0xFF0D0B06),
+        surfaceVariant = Color(0xFF1A160D),
+        surfaceHigh = Color(0xFF2B2415),
+        primary = Color(0xFFFFD54F),
+        onPrimary = Color(0xFF1E1600),
+        outline = Color(0xFF3A301B),
     )
 
     ThemeOption.MIDNIGHT -> darkPalette(
@@ -114,28 +180,144 @@ fun colorSchemeFor(option: ThemeOption): ColorScheme = when (option) {
         outline = Color(0xFF453122),
     )
 
-    ThemeOption.LIGHT -> lightColorScheme(
+    ThemeOption.AMETHYST -> darkPalette(
+        background = Color(0xFF0B0712),
+        surface = Color(0xFF130D1F),
+        surfaceVariant = Color(0xFF1E1530),
+        surfaceHigh = Color(0xFF2D2047),
+        primary = Color(0xFFB388FF),
+        onPrimary = Color(0xFF160830),
+        outline = Color(0xFF3B2A5C),
+    )
+
+    ThemeOption.DRACULA -> darkPalette(
+        background = Color(0xFF1E1F29),
+        surface = Color(0xFF242632),
+        surfaceVariant = Color(0xFF282A36),
+        surfaceHigh = Color(0xFF383A4D),
+        primary = Color(0xFFFF79C6),
+        onPrimary = Color(0xFF1E1F29),
+        outline = Color(0xFF44475A),
+        onBackground = Color(0xFFF8F8F2),
+        onSurfaceVariant = Color(0xFFA6ACCD),
+    )
+
+    ThemeOption.CATPPUCCIN_MOCHA -> darkPalette(
+        background = Color(0xFF11111B),
+        surface = Color(0xFF181825),
+        surfaceVariant = Color(0xFF1E1E2E),
+        surfaceHigh = Color(0xFF313244),
+        primary = Color(0xFFCBA6F7),
+        onPrimary = Color(0xFF11111B),
+        outline = Color(0xFF45475A),
+        onBackground = Color(0xFFCDD6F4),
+        onSurfaceVariant = Color(0xFFA6ADC8),
+    )
+
+    ThemeOption.NORD -> darkPalette(
+        background = Color(0xFF242933),
+        surface = Color(0xFF292E39),
+        surfaceVariant = Color(0xFF2E3440),
+        surfaceHigh = Color(0xFF3B4252),
+        primary = Color(0xFF88C0D0),
+        onPrimary = Color(0xFF1E222A),
+        outline = Color(0xFF4C566A),
+        onBackground = Color(0xFFECEFF4),
+        onSurfaceVariant = Color(0xFFD8DEE9),
+    )
+
+    ThemeOption.GRUVBOX -> darkPalette(
+        background = Color(0xFF1D2021),
+        surface = Color(0xFF232627),
+        surfaceVariant = Color(0xFF282828),
+        surfaceHigh = Color(0xFF3C3836),
+        primary = Color(0xFFFE8019),
+        onPrimary = Color(0xFF1D2021),
+        outline = Color(0xFF504945),
+        onBackground = Color(0xFFEBDBB2),
+        onSurfaceVariant = Color(0xFFBDAE93),
+    )
+
+    ThemeOption.TOKYO_NIGHT -> darkPalette(
+        background = Color(0xFF16161E),
+        surface = Color(0xFF1A1B26),
+        surfaceVariant = Color(0xFF24283B),
+        surfaceHigh = Color(0xFF2F354F),
+        primary = Color(0xFF7AA2F7),
+        onPrimary = Color(0xFF12131A),
+        outline = Color(0xFF414868),
+        onBackground = Color(0xFFC0CAF5),
+        onSurfaceVariant = Color(0xFF9AA5CE),
+    )
+
+    ThemeOption.ROSE_PINE -> darkPalette(
+        background = Color(0xFF191724),
+        surface = Color(0xFF1F1D2E),
+        surfaceVariant = Color(0xFF26233A),
+        surfaceHigh = Color(0xFF312E48),
+        primary = Color(0xFFEBBCBA),
+        onPrimary = Color(0xFF191724),
+        outline = Color(0xFF403D52),
+        onBackground = Color(0xFFE0DEF4),
+        onSurfaceVariant = Color(0xFF908CAA),
+    )
+
+    ThemeOption.MONOCHROME_INK -> darkPalette(
+        background = Color(0xFF121212),
+        surface = Color(0xFF191919),
+        surfaceVariant = Color(0xFF222222),
+        surfaceHigh = Color(0xFF303030),
+        primary = Color(0xFFCFCFCF),
+        onPrimary = Color(0xFF121212),
+        outline = Color(0xFF3A3A3A),
+        onBackground = Color(0xFFEDEDED),
+        onSurfaceVariant = Color(0xFF9E9E9E),
+    )
+
+    ThemeOption.LIGHT -> lightPalette(
+        background = Color(0xFFFAFAFA),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFF0F0F0),
+        surfaceHigh = Color(0xFFE6E6E6),
         primary = Color(0xFF111111),
         onPrimary = Color(0xFFFFFFFF),
-        primaryContainer = Color(0xFFEAEAEA),
-        onPrimaryContainer = Color(0xFF111111),
-        secondary = Color(0xFF333333),
-        onSecondary = Color(0xFFFFFFFF),
-        secondaryContainer = Color(0xFFE6E6E6),
-        onSecondaryContainer = Color(0xFF111111),
-        background = Color(0xFFFAFAFA),
-        onBackground = Color(0xFF111111),
-        surface = Color(0xFFFFFFFF),
-        onSurface = Color(0xFF111111),
-        surfaceVariant = Color(0xFFF0F0F0),
-        onSurfaceVariant = Color(0xFF5F5F5F),
-        surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF6F6F6),
-        surfaceContainer = Color(0xFFF0F0F0),
-        surfaceContainerHigh = Color(0xFFE6E6E6),
         outline = Color(0xFFD6D6D6),
-        error = Color(0xFFD32F2F),
-        onError = Color.White,
+    )
+
+    ThemeOption.SEPIA_PAPER -> lightPalette(
+        background = Color(0xFFF4ECD8),
+        surface = Color(0xFFFAF4E6),
+        surfaceVariant = Color(0xFFEAE0C8),
+        surfaceHigh = Color(0xFFDFD2B5),
+        primary = Color(0xFF7A4E2D),
+        onPrimary = Color(0xFFFFFAF0),
+        outline = Color(0xFFC9BA9B),
+        onBackground = Color(0xFF2E2218),
+        onSurfaceVariant = Color(0xFF6B5949),
+    )
+
+    ThemeOption.SKY_LIGHT -> lightPalette(
+        background = Color(0xFFF3F7FC),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFE4ECF7),
+        surfaceHigh = Color(0xFFD5E2F2),
+        primary = Color(0xFF0B66C3),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFFBDD0E8),
+        onBackground = Color(0xFF0E1B2A),
+        onSurfaceVariant = Color(0xFF4F647B),
+    )
+
+    ThemeOption.SAKURA_LIGHT -> lightPalette(
+        background = Color(0xFFFFF5F7),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFFCE4EC),
+        surfaceHigh = Color(0xFFF8CDD9),
+        primary = Color(0xFFC2185B),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFFEAB7C8),
+        onBackground = Color(0xFF2B111C),
+        onSurfaceVariant = Color(0xFF7B4A5D),
     )
 }
 
@@ -200,7 +382,7 @@ fun YtFlossTheme(
     content: @Composable () -> Unit,
 ) {
     val colorScheme = colorSchemeFor(themeOption)
-    val isLight = themeOption == ThemeOption.LIGHT
+    val isLight = themeOption.isLight
     val view = LocalView.current
 
     if (!view.isInEditMode) {

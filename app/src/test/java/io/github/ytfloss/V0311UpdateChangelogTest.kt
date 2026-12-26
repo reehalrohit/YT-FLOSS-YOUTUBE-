@@ -2,7 +2,6 @@ package io.github.ytfloss
 
 import io.github.ytfloss.data.community.AppChangelog
 import io.github.ytfloss.data.community.UpdateChecker
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,9 +9,9 @@ import org.junit.Test
 class V0311UpdateChangelogTest {
 
     @Test
-    fun `AppChangelog contains latest version first with non-empty highlights`() {
+    fun `AppChangelog contains v0_3_11 and all entries have non-empty highlights`() {
         assertTrue(AppChangelog.entries.isNotEmpty())
-        assertEquals("v0.3.11", AppChangelog.entries.first().version)
+        assertTrue(AppChangelog.entries.any { it.version == "v0.3.11" })
         for (entry in AppChangelog.entries) {
             assertTrue(entry.version.startsWith("v"))
             assertTrue(entry.title.isNotBlank())
@@ -22,7 +21,8 @@ class V0311UpdateChangelogTest {
 
     @Test
     fun `AppChangelog formatMarkdown produces clean bullet output`() {
-        val md = AppChangelog.formatMarkdown(AppChangelog.entries.first())
+        val v0311 = AppChangelog.entries.first { it.version == "v0.3.11" }
+        val md = AppChangelog.formatMarkdown(v0311)
         assertTrue(md.contains("v0.3.11"))
         assertTrue(md.contains("• "))
     }

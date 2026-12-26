@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.ytfloss"
         minSdk = 24
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 16
-        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.3.11"
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 17
+        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.3.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
