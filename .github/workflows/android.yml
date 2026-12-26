@@ -26,8 +26,19 @@ jobs:
       - name: Run unit tests & build debug APKs
         run: gradle --no-daemon testDebugUnitTest assembleDebug
 
+      - name: Verify debug APK signatures & ZIP integrity
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            echo "=== Verifying $apk ==="
+            unzip -tq "$apk"
+            "$APKSIGNER" verify --verbose --min-sdk-version 24 "$apk" | grep -E "Verifies|Verified using v[123] scheme"
+          done
+
       - name: Upload debug APKs
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: yt-floss-debug-apks
           path: app/build/outputs/apk/debug/*.apk

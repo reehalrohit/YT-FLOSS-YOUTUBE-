@@ -51,7 +51,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 
 - **Minimum requirement:** Android 7.0 (API 24) or higher.
 - Every release includes `checksums.txt` with SHA-256 hashes for all APKs.
-- Releases are signed with **V2 + V3 APK Signature Schemes** (Android 7.0+) for verified, seamless in-place updates.
+- Releases are automatically signed with **V1 + V2 + V3 APK Signature Schemes** and strictly verified in CI (`apksigner` + `unzip -tq` + certificate SHA-256 check) for seamless in-place updates and broad tool compatibility.
 
 ---
 
