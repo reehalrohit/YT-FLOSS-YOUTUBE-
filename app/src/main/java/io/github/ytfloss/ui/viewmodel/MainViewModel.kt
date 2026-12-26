@@ -116,6 +116,8 @@ data class PlaybackProgress(
     val bufferedAheadMs: Long = 0L,
     val pendingManualSkip: SponsorSegment? = null,
     val isAtLiveEdge: Boolean = true,
+    val isLiveSeekable: Boolean = false,
+    val liveOffsetMs: Long = 0L,
 )
 
 data class PlayerState(
@@ -592,15 +594,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (activeVideo != null && (isPlaying || isBuffering)) {
                     val isLive = activeVideo.isLive || state.details?.isLive == true || exoPlayer.isCurrentMediaItemLive
-                    val dur = if (isLive) 0L else exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    val isLiveSeekable = isLive && exoPlayer.isCurrentMediaItemSeekable
+                    val rawDur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                    val dur = if (isLive && !isLiveSeekable) 0L else rawDur
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                    val progress = if (!isLive && dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-                    val bufferedProgress = if (isLive) 0f else UserControlHelpers.computeBufferedProgress(bufferedPos, dur)
+                    val progress = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else if (isLive) 1f else 0f
+                    val bufferedProgress = if (dur > 0L) UserControlHelpers.computeBufferedProgress(bufferedPos, dur) else 0f
                     val bufferedAheadMs = UserControlHelpers.computeBufferedAheadMs(bufferedPos, pos)
+                    val liveOffsetMs = if (isLive) {
+                        val offset = exoPlayer.currentLiveOffset
+                        if (offset != C.TIME_UNSET && offset >= 0L) {
+                            offset
+                        } else if (dur > 0L) {
+                            UserControlHelpers.computeLiveOffsetFromWindow(dur, pos)
+                        } else {
+                            0L
+                        }
+                    } else {
+                        0L
+                    }
                     val atLiveEdge = if (isLive) {
-                        val liveOffset = exoPlayer.currentLiveOffset
-                        liveOffset == C.TIME_UNSET || liveOffset < 12_000L
+                        UserControlHelpers.isNearLiveEdge(liveOffsetMs)
                     } else true
 
                     // Crossfade fade-out approaching end of Music track
@@ -661,6 +676,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         bufferedAheadMs = bufferedAheadMs,
                         pendingManualSkip = manualPrompt,
                         isAtLiveEdge = atLiveEdge,
+                        isLiveSeekable = isLiveSeekable,
+                        liveOffsetMs = liveOffsetMs,
                     )
                     if (_playbackProgress.value != nextProgress) {
                         _playbackProgress.value = nextProgress
@@ -1318,7 +1335,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun seekToLiveEdge() {
         exoPlayer.seekToDefaultPosition()
         exoPlayer.play()
-        _playbackProgress.update { it.copy(isAtLiveEdge = true) }
+        val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+        _playbackProgress.update {
+            it.copy(
+                positionMs = dur,
+                durationMs = dur,
+                progress = 1f,
+                isAtLiveEdge = true,
+                liveOffsetMs = 0L,
+            )
+        }
     }
 
     fun togglePlayPause() {
@@ -1326,14 +1352,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun seekTo(positionMs: Long) {
-        if (isCurrentVideoLive()) return
-        exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
+        val isLive = isCurrentVideoLive()
+        if (isLive && !exoPlayer.isCurrentMediaItemSeekable) return
+        val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        if (isLive && dur > 0L && clamped >= (dur - 4_000L)) {
+            seekToLiveEdge()
+            return
+        }
+        exoPlayer.seekTo(clamped)
+        val liveOffsetMs = if (isLive && dur > 0L) UserControlHelpers.computeLiveOffsetFromWindow(dur, clamped) else 0L
+        _playbackProgress.update {
+            it.copy(
+                positionMs = clamped,
+                durationMs = dur,
+                progress = if (dur > 0L) (clamped.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else it.progress,
+                isLiveSeekable = isLive && exoPlayer.isCurrentMediaItemSeekable,
+                liveOffsetMs = liveOffsetMs,
+                isAtLiveEdge = if (isLive) UserControlHelpers.isNearLiveEdge(liveOffsetMs) else true,
+            )
+        }
     }
 
     fun seekBy(deltaMs: Long) {
-        val dur = exoPlayer.duration.takeIf { it > 0L }
+        val isLive = isCurrentVideoLive()
+        if (isLive && !exoPlayer.isCurrentMediaItemSeekable) return
+        val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+        if (isLive) {
+            val target = UserControlHelpers.computeLiveSeekTarget(
+                currentPosMs = exoPlayer.currentPosition,
+                deltaMs = deltaMs,
+                dvrDurationMs = dur,
+            )
+            if (target == null) {
+                seekToLiveEdge()
+                return
+            }
+            exoPlayer.seekTo(target)
+            val liveOffsetMs = if (dur > 0L) UserControlHelpers.computeLiveOffsetFromWindow(dur, target) else 0L
+            _playbackProgress.update {
+                it.copy(
+                    positionMs = target,
+                    durationMs = dur,
+                    progress = if (dur > 0L) (target.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else it.progress,
+                    isLiveSeekable = true,
+                    liveOffsetMs = liveOffsetMs,
+                    isAtLiveEdge = UserControlHelpers.isNearLiveEdge(liveOffsetMs),
+                )
+            }
+            return
+        }
         val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
-        exoPlayer.seekTo(if (dur != null) target.coerceAtMost(dur) else target)
+        exoPlayer.seekTo(if (dur > 0L) target.coerceAtMost(dur) else target)
     }
 
     fun playNextRelated() {

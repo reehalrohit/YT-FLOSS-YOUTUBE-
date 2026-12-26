@@ -154,7 +154,16 @@ object SharedPlayerHolder {
         return player ?: synchronized(this) {
             player ?: run {
                 val appContext = context.applicationContext
-                val selector = DefaultTrackSelector(appContext).also { trackSelector = it }
+                val selector = DefaultTrackSelector(appContext).apply {
+                    setParameters(
+                        buildUponParameters()
+                            .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                            .setAllowAudioMixedSampleRateAdaptiveness(true)
+                            .setAllowMultipleAdaptiveSelections(true)
+                            .setExceedVideoConstraintsIfNecessary(true)
+                            .setExceedRendererCapabilitiesIfNecessary(false),
+                    )
+                }.also { trackSelector = it }
                 val preset = SettingsRepository.readBufferPresetSync(appContext)
                 activePreset = preset
 
@@ -256,11 +265,11 @@ object SharedPlayerHolder {
         if (isLive) {
             itemBuilder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(4_000L)
-                    .setMinOffsetMs(1_500L)
-                    .setMaxOffsetMs(30_000L)
-                    .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.03f)
+                    .setTargetOffsetMs(5_000L)
+                    .setMinOffsetMs(2_000L)
+                    .setMaxOffsetMs(35_000L)
+                    .setMinPlaybackSpeed(0.95f)
+                    .setMaxPlaybackSpeed(1.06f)
                     .build(),
             )
         }
@@ -276,15 +285,21 @@ object SharedPlayerHolder {
         }
 
         val primaryItem = itemBuilder.build()
+        val liveRetryPolicy = androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(
+            if (isLive) 6 else 3,
+        )
 
         // Explicit adaptive manifest factories avoid extension-guessing failures on YouTube URLs
         if (inferredMime == StreamDetails.MIME_HLS) {
             return HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(true)
+                .setLoadErrorHandlingPolicy(liveRetryPolicy)
                 .createMediaSource(primaryItem)
         }
         if (inferredMime == StreamDetails.MIME_DASH) {
             return DashMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(liveRetryPolicy)
+                .setFallbackTargetLiveOffsetMs(4_000L)
                 .createMediaSource(primaryItem)
         }
 

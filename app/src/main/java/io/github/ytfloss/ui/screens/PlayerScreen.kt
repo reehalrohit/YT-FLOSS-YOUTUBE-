@@ -157,6 +157,8 @@ fun PlayerScreen(
     bufferedAheadMs: Long = 0L,
     showBufferIndicator: Boolean = true,
     isAtLiveEdge: Boolean = true,
+    isLiveSeekable: Boolean = false,
+    liveOffsetMs: Long = 0L,
     defaultPlaybackSpeed: Float = 1.0f,
     sponsorSegments: List<SponsorSegment> = emptyList(),
     pendingManualSkip: SponsorSegment? = null,
@@ -176,6 +178,8 @@ fun PlayerScreen(
     onSelectSubtitle: (SubtitleOption?) -> Unit,
     onSkipPendingSponsor: () -> Unit,
     onSeekToLive: () -> Unit = {},
+    onSeekBy: ((Long) -> Unit)? = null,
+    onSeekTo: ((Long) -> Unit)? = null,
     onSwitchToAudio: () -> Unit = {},
     onSwitchEngine: (StreamEngine) -> Unit,
     onPlayNext: () -> Unit = {},
@@ -312,8 +316,10 @@ fun PlayerScreen(
 
     val effectiveProgress = if (isScrubbing) {
         scrubProgress
-    } else if (!isLive && durationMs > 0L) {
+    } else if (durationMs > 0L && (!isLive || isLiveSeekable)) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else if (isLive && isAtLiveEdge) {
+        1f
     } else 0f
 
     val effectivePositionMs = if (isScrubbing && durationMs > 0L) {
@@ -325,10 +331,25 @@ fun PlayerScreen(
         UserControlHelpers.findActiveChapter(chapters, activeChapterSec)
     }
 
+    val liveBehindLabel = remember(isLive, isAtLiveEdge, liveOffsetMs) {
+        if (isLive && !isAtLiveEdge) UserControlHelpers.formatLiveBehindLabel(liveOffsetMs) else ""
+    }
+
     val seekByDelta: (Long) -> Unit = { deltaMs ->
-        val dur = exoPlayer.duration.takeIf { it > 0L }
-        val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
-        exoPlayer.seekTo(if (dur != null) target.coerceAtMost(dur) else target)
+        if (isLive && !isLiveSeekable) {
+            gestureHudText = "DVR off for this live stream"
+        } else if (onSeekBy != null) {
+            onSeekBy(deltaMs)
+        } else {
+            val dur = exoPlayer.duration.takeIf { it > 0L }
+            if (isLive) {
+                val target = UserControlHelpers.computeLiveSeekTarget(exoPlayer.currentPosition, deltaMs, dur ?: 0L)
+                if (target == null) onSeekToLive() else exoPlayer.seekTo(target)
+            } else {
+                val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+                exoPlayer.seekTo(if (dur != null) target.coerceAtMost(dur) else target)
+            }
+        }
         interactionTick++
     }
 
@@ -346,7 +367,7 @@ fun PlayerScreen(
                     translationY = if (!isFullscreen) minimizeOffsetY.value else 0f
                 }
                 .background(Color.Black)
-                .pointerInput(isLocked, enableDoubleTapSeek, seekStepSeconds, playbackSpeed) {
+                .pointerInput(isLocked, enableDoubleTapSeek, seekStepSeconds, playbackSpeed, isLive, isLiveSeekable, isAtLiveEdge) {
                     detectTapGestures(
                         onTap = {
                             if (isLocked) {
@@ -358,6 +379,10 @@ fun PlayerScreen(
                         },
                         onDoubleTap = { offset ->
                             if (isLocked || !enableDoubleTapSeek) return@detectTapGestures
+                            if (isLive && !isLiveSeekable) {
+                                gestureHudText = "DVR off"
+                                return@detectTapGestures
+                            }
                             val isRight = offset.x > size.width / 2f
                             val step = if (isRight) seekStepSeconds else -seekStepSeconds
                             val nextTotal = if ((isRight && cumulativeSeekSeconds > 0) || (!isRight && cumulativeSeekSeconds < 0)) {
@@ -370,7 +395,7 @@ fun PlayerScreen(
                             gestureHudText = if (isRight) "+${nextTotal}s »" else "« ${nextTotal}s"
                         },
                         onPress = {
-                            if (isLocked) {
+                            if (isLocked || (isLive && isAtLiveEdge)) {
                                 tryAwaitRelease()
                                 return@detectTapGestures
                             }
@@ -736,20 +761,22 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 32.dp else 18.dp),
                     ) {
+                        val seekEnabled = !isLive || isLiveSeekable
                         IconButton(
                             onClick = {
                                 seekByDelta(-seekStepSeconds * 1000L)
-                                gestureHudText = "« -${seekStepSeconds}s"
+                                gestureHudText = if (seekEnabled) "« -${seekStepSeconds}s" else "DVR off"
                             },
+                            enabled = seekEnabled,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.42f)),
+                                .background(Color.Black.copy(alpha = if (seekEnabled) 0.42f else 0.18f)),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.FastRewind,
                                 contentDescription = "Rewind ${seekStepSeconds}s",
-                                tint = Color.White,
+                                tint = Color.White.copy(alpha = if (seekEnabled) 1f else 0.35f),
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -781,20 +808,22 @@ fun PlayerScreen(
                             }
                         }
 
+                        val forwardEnabled = !isLive || (isLiveSeekable && !isAtLiveEdge)
                         IconButton(
                             onClick = {
                                 seekByDelta(seekStepSeconds * 1000L)
-                                gestureHudText = "+${seekStepSeconds}s »"
+                                gestureHudText = if (forwardEnabled) "+${seekStepSeconds}s »" else "At live edge"
                             },
+                            enabled = forwardEnabled,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.42f)),
+                                .background(Color.Black.copy(alpha = if (forwardEnabled) 0.42f else 0.18f)),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.FastForward,
                                 contentDescription = "Forward ${seekStepSeconds}s",
-                                tint = Color.White,
+                                tint = Color.White.copy(alpha = if (forwardEnabled) 1f else 0.35f),
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -820,7 +849,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Bottom bar: active chapter pill, timestamps, PiP, fullscreen, scrubbable timeline w/ SponsorBlock & buffer
+                    // Bottom bar: active chapter pill, timestamps / live DVR pills, PiP, fullscreen, scrubbable timeline
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -840,6 +869,7 @@ fun PlayerScreen(
                                         .background(if (isAtLiveEdge) Color.Transparent else Color.White.copy(alpha = 0.2f))
                                         .clickable(enabled = !isAtLiveEdge) {
                                             onSeekToLive()
+                                            gestureHudText = "LIVE"
                                             interactionTick++
                                         }
                                         .padding(horizontal = if (isAtLiveEdge) 0.dp else 8.dp, vertical = 3.dp),
@@ -851,10 +881,40 @@ fun PlayerScreen(
                                             .background(if (isAtLiveEdge) Color(0xFFE53935) else Color.White.copy(alpha = 0.7f)),
                                     )
                                     Text(
-                                        text = if (isAtLiveEdge) "LIVE" else "GO LIVE",
+                                        text = when {
+                                            isAtLiveEdge -> "LIVE"
+                                            liveBehindLabel.isNotBlank() -> "GO LIVE $liveBehindLabel"
+                                            else -> "GO LIVE"
+                                        },
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White,
                                     )
+                                }
+                                if (!isLiveSeekable) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "DVR off",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.6f),
+                                    )
+                                }
+                                if (showBufferIndicator) {
+                                    val bufLabel = UserControlHelpers.formatBufferBadge(bufferedAheadMs, isBuffering)
+                                    if (bufLabel.isNotBlank()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (isBuffering) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                                        ) {
+                                            Text(
+                                                text = bufLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             } else {
                                 Text(
@@ -923,8 +983,63 @@ fun PlayerScreen(
                             }
                         }
 
-                        if (!isLive && durationMs > 0L) {
-                            val primaryColor = MaterialTheme.colorScheme.primary
+                        if (isLive && isLiveSeekable) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                listOf(
+                                    "-1m" to -60_000L,
+                                    "-${seekStepSeconds}s" to -(seekStepSeconds * 1000L),
+                                    "+${seekStepSeconds}s" to (seekStepSeconds * 1000L),
+                                    if (seekStepSeconds == 30) "+1m" to 60_000L else "+30s" to 30_000L,
+                                ).forEach { (label, deltaMs) ->
+                                    val pillEnabled = deltaMs < 0L || !isAtLiveEdge
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.Black.copy(alpha = if (pillEnabled) 0.50f else 0.22f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable(enabled = pillEnabled) {
+                                                seekByDelta(deltaMs)
+                                                gestureHudText = label
+                                            },
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White.copy(alpha = if (pillEnabled) 0.95f else 0.35f),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                                if (!isAtLiveEdge) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color(0xFFE53935).copy(alpha = 0.85f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable {
+                                                onSeekToLive()
+                                                gestureHudText = "LIVE"
+                                                interactionTick++
+                                            },
+                                    ) {
+                                        Text(
+                                            text = "LIVE",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if ((!isLive || isLiveSeekable) && durationMs > 0L) {
+                            val primaryColor = if (isLive) Color(0xFFE53935) else MaterialTheme.colorScheme.primary
                             val interactionSource = remember { MutableInteractionSource() }
                             Box(
                                 modifier = Modifier
@@ -961,14 +1076,16 @@ fun PlayerScreen(
                                         size = Size(size.width * effectiveProgress.coerceIn(0f, 1f), size.height),
                                         cornerRadius = radius,
                                     )
-                                    sponsorSegments.forEach { seg ->
-                                        val startFrac = (seg.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                                        val endFrac = (seg.endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
-                                        drawRect(
-                                            color = sponsorColorFor(seg.category),
-                                            topLeft = Offset(size.width * startFrac, 0f),
-                                            size = Size((size.width * (endFrac - startFrac)).coerceAtLeast(4f), size.height),
-                                        )
+                                    if (!isLive) {
+                                        sponsorSegments.forEach { seg ->
+                                            val startFrac = (seg.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                            val endFrac = (seg.endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
+                                            drawRect(
+                                                color = sponsorColorFor(seg.category),
+                                                topLeft = Offset(size.width * startFrac, 0f),
+                                                size = Size((size.width * (endFrac - startFrac)).coerceAtLeast(4f), size.height),
+                                            )
+                                        }
                                     }
                                 }
 
@@ -981,7 +1098,14 @@ fun PlayerScreen(
                                     },
                                     onValueChangeFinished = {
                                         if (durationMs > 0L) {
-                                            exoPlayer.seekTo((scrubProgress * durationMs).toLong())
+                                            val targetMs = (scrubProgress * durationMs).toLong()
+                                            if (onSeekTo != null) {
+                                                onSeekTo(targetMs)
+                                            } else if (isLive && targetMs >= (durationMs - 4_000L)) {
+                                                onSeekToLive()
+                                            } else {
+                                                exoPlayer.seekTo(targetMs)
+                                            }
                                         }
                                         isScrubbing = false
                                         interactionTick++
@@ -1114,8 +1238,8 @@ fun PlayerScreen(
         if (isFullscreen) return@Column
 
         // Always-on slim timeline + SponsorBlock markers directly below video frame when controls are auto-hidden
-        if (!isLive && durationMs > 0L && (!controlsVisible || isLocked)) {
-            val primaryColor = MaterialTheme.colorScheme.primary
+        if ((!isLive || isLiveSeekable) && durationMs > 0L && (!controlsVisible || isLocked)) {
+            val primaryColor = if (isLive) Color(0xFFE53935) else MaterialTheme.colorScheme.primary
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1135,14 +1259,16 @@ fun PlayerScreen(
                     topLeft = Offset.Zero,
                     size = Size(size.width * effectiveProgress.coerceIn(0f, 1f), size.height),
                 )
-                sponsorSegments.forEach { seg ->
-                    val startFrac = (seg.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    val endFrac = (seg.endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
-                    drawRect(
-                        color = sponsorColorFor(seg.category),
-                        topLeft = Offset(size.width * startFrac, 0f),
-                        size = Size((size.width * (endFrac - startFrac)).coerceAtLeast(3f), size.height),
-                    )
+                if (!isLive) {
+                    sponsorSegments.forEach { seg ->
+                        val startFrac = (seg.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        val endFrac = (seg.endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
+                        drawRect(
+                            color = sponsorColorFor(seg.category),
+                            topLeft = Offset(size.width * startFrac, 0f),
+                            size = Size((size.width * (endFrac - startFrac)).coerceAtLeast(3f), size.height),
+                        )
+                    }
                 }
             }
         }

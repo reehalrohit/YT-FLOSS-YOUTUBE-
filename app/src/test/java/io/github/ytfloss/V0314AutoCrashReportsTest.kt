@@ -96,8 +96,8 @@ class V0314AutoCrashReportsTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_14 first with non-empty highlights`() {
-        assertEquals("v0.3.14", AppChangelog.entries.first().version)
-        assertTrue(AppChangelog.entries.first().highlights.isNotEmpty())
+    fun `AppChangelog lists v0_3_14 with non-empty highlights`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.14" }
+        assertTrue(entry != null && entry.highlights.isNotEmpty())
     }
 }

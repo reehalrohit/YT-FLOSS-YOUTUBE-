@@ -13,6 +13,16 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.15",
+            title = "Live DVR Backward/Forward & Stream Optimization",
+            highlights = listOf(
+                "Scrubbable Live DVR timeline with buffered segment track, live edge indicator, and behind-live countdown (e.g. GO LIVE -1:24)",
+                "Quick live rewind/forward jump pills (-1m, -10s, +10s, +30s, LIVE) respecting DVR availability and snapping cleanly to the live edge",
+                "Smart live-edge protection (disables 2x hold at live edge to prevent stalls; enables 2x catch-up when behind live; shows DVR off when disabled)",
+                "Stream optimizations: explicit HTTP/2 multiplexing, faster 12s CDN failover, mixed-MIME/sample-rate ABR switching, and 6-retry HLS/DASH live policies",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.14",
             title = "Automatic Crash Reports & Recovery Dialog",
             highlights = listOf(

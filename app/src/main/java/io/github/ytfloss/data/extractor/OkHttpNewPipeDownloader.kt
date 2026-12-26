@@ -103,7 +103,9 @@ class OkHttpNewPipeDownloader(
          */
         val sharedPlaybackClient: OkHttpClient by lazy {
             sharedClient.newBuilder()
+                .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(35, TimeUnit.SECONDS)
+                .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
                 .build()
         }
 

@@ -165,4 +165,45 @@ object UserControlHelpers {
             .filter { it.startSeconds <= positionSeconds }
             .maxByOrNull { it.startSeconds }
     }
+
+    /**
+     * Formats how far behind the live edge the viewer is (e.g. "-0:42", "-2:15", "-1:04:20").
+     */
+    fun formatLiveBehindLabel(liveOffsetMs: Long): String {
+        val secs = (liveOffsetMs / 1000L).coerceAtLeast(0L)
+        if (secs < 1L) return ""
+        val h = secs / 3600L
+        val m = (secs % 3600L) / 60L
+        val s = secs % 60L
+        return if (h > 0L) {
+            String.format(Locale.US, "-%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "-%d:%02d", m, s)
+        }
+    }
+
+    fun isNearLiveEdge(liveOffsetMs: Long, thresholdMs: Long = 12_000L): Boolean =
+        liveOffsetMs <= thresholdMs
+
+    fun computeLiveOffsetFromWindow(dvrDurationMs: Long, currentPosMs: Long): Long {
+        if (dvrDurationMs <= 0L) return 0L
+        return (dvrDurationMs - currentPosMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    }
+
+    /**
+     * Computes a clamped live DVR seek target. Returns null if seeking forward
+     * into the live edge threshold so callers can snap cleanly with seekToDefaultPosition().
+     */
+    fun computeLiveSeekTarget(
+        currentPosMs: Long,
+        deltaMs: Long,
+        dvrDurationMs: Long,
+        liveSnapThresholdMs: Long = 4_000L,
+    ): Long? {
+        val rawTarget = (currentPosMs + deltaMs).coerceAtLeast(0L)
+        if (dvrDurationMs > 0L && deltaMs > 0L && rawTarget >= (dvrDurationMs - liveSnapThresholdMs)) {
+            return null
+        }
+        return if (dvrDurationMs > 0L) rawTarget.coerceAtMost(dvrDurationMs) else rawTarget
+    }
 }

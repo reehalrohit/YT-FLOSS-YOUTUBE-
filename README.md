@@ -66,7 +66,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 
 ### Dual Streaming Engine (NewPipe + yt-dlp)
 - **Auto mode *(default)*:** resolves streams fast with **NewPipeExtractor (`v0.26.5`)** and automatically falls back to **yt-dlp (`youtubedl-android 0.18.1`)** if extraction fails.
-- **Live streaming (HLS & DASH):** adaptive manifest MIME detection, `LIVE` / `GO LIVE` edge recovery, and automatic HLS/DASH + HTTP `403`/`410` stream link refresh without losing playback position.
+- **Live streaming (HLS & DASH) & DVR seeking:** scrubbable live DVR timeline with behind-live readout (`GO LIVE -1:24`), quick backward/forward jump pills (`-1m`, `-${seekStep}s`, `+${seekStep}s`, `+30s`, `LIVE`), live buffer badge, HTTP/2 multiplexing with 12s CDN failover, mixed-MIME/sample-rate ABR switching, 6-retry HLS/DASH live policies, and automatic `403`/`410` stream link refresh without losing playback position.
 - **Video / stream buffer & disk cache:** 4 RAM buffer presets (`Data Saver`, `Balanced`, `High` up to 2 min, `Max` up to 5 min), optional **256 MB LRU disk stream cache** (auto-bypassed for live & local playback, with cache-size display & clear button), live `+XXs buf` indicator pill, and re-buffering spinner even when controls are hidden.
 - **AndroidX Media3 (ExoPlayer)** playback with resolution selector, **preferred codec** (`Auto` / `H.264` / `VP9` / `AV1`), **remembered captions language**, playback speed (`0.5x–2.0x`), cumulative double-tap seek, fullscreen notch/cutout padding, **seamless Video → Audio handoff**, **Auto-PiP with Play/Pause/+10s remote actions**, background audio playback (`MediaSessionService`), video chapters, comments modal sheet, and auto-play next.
 
