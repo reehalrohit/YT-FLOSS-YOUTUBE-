@@ -17,6 +17,7 @@ import io.github.ytfloss.data.extractor.NewPipeEngine
 import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
 import io.github.ytfloss.data.extractor.YtDlpEngine
 import io.github.ytfloss.data.preferences.SettingsRepository
+import io.github.ytfloss.security.SignatureVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,10 @@ import kotlinx.coroutines.launch
 
 class YtFlossApplication : Application(), ImageLoaderFactory {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    var isOfficialRelease: Boolean = false
+        private set
 
     lateinit var database: AppDatabase
         private set
@@ -44,6 +49,7 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        isOfficialRelease = SignatureVerifier.isOfficialBuild(this)
         createNotificationChannels()
 
         database = AppDatabase.getInstance(this)
@@ -60,9 +66,11 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
             database = database,
         )
 
-        // Warm up NewPipeExtractor immediately; yt-dlp initializes lazily when needed
-        appScope.launch {
-            runCatching { newPipeEngine.ensureInitialized() }
+        // Warm up NewPipeExtractor only on verified builds; yt-dlp initializes lazily when needed
+        if (isOfficialRelease) {
+            appScope.launch {
+                runCatching { newPipeEngine.ensureInitialized() }
+            }
         }
     }
 

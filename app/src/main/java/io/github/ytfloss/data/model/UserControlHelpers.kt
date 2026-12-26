@@ -57,11 +57,21 @@ object UserControlHelpers {
     fun sanitizeBaseUrl(raw: String, fallback: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isBlank()) return fallback
-        return if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-            trimmed
-        } else {
-            "https://$trimmed"
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.startsWith("https://")) return trimmed
+        if (lower.startsWith("http://")) {
+            val host = trimmed.substringAfter("://")
+                .substringBefore("/")
+                .substringBefore("?")
+                .substringBefore(":")
+                .lowercase(Locale.ROOT)
+            return if (host == "localhost" || host == "127.0.0.1") {
+                trimmed
+            } else {
+                "https://" + trimmed.substringAfter("://")
+            }
         }
+        return "https://$trimmed"
     }
 
     fun resolveNetworkAwareHeight(

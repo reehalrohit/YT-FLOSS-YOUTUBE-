@@ -46,7 +46,7 @@ class LrclibClient(
         val result = runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "YT-Floss/0.3.3 (https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-)")
+                .header("User-Agent", "YT-Floss/0.3.4 (https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-)")
                 .get()
                 .build()
             client.newCall(req).execute().use { res ->

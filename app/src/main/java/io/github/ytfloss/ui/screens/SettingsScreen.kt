@@ -101,6 +101,7 @@ fun SettingsScreen(
     onDeArrowChanged: (Boolean) -> Unit,
     onPauseWatchHistoryChanged: (Boolean) -> Unit = {},
     onPauseSearchHistoryChanged: (Boolean) -> Unit = {},
+    onSecureScreenChanged: (Boolean) -> Unit = {},
     onBlockedKeywordsSaved: (String) -> Unit = {},
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
@@ -353,6 +354,7 @@ fun SettingsScreen(
                 SettingsSection(title = "Privacy, Filters & Data") {
                     ToggleRow("Incognito: pause watch history", settings.pauseWatchHistory, onPauseWatchHistoryChanged)
                     ToggleRow("Pause search history", settings.pauseSearchHistory, onPauseSearchHistoryChanged)
+                    ToggleRow("Block screenshots & recents preview", settings.secureScreenEnabled, onSecureScreenChanged)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = keywordsDraft,

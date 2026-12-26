@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -21,13 +22,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,11 +42,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.ytfloss.data.extractor.MediaRepository
+import io.github.ytfloss.data.model.ThemeOption
 import io.github.ytfloss.data.model.UserControlHelpers
+import io.github.ytfloss.security.SignatureVerifier
 import io.github.ytfloss.ui.components.BottomTab
 import io.github.ytfloss.ui.components.DownloadBottomSheet
 import io.github.ytfloss.ui.components.FlowBottomNavigationBar
@@ -79,15 +90,34 @@ private sealed interface SubRoute {
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private var signatureValid: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        signatureValid = SignatureVerifier.isOfficialBuild(this)
+        if (!signatureValid) {
+            setContent {
+                YtFlossTheme(themeOption = ThemeOption.OLED_BLACK) {
+                    TamperedBuildScreen(onExit = { finishAndRemoveTask() })
+                }
+            }
+            return
+        }
+
         handleIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsState()
+            LaunchedEffect(settings.secureScreenEnabled) {
+                if (settings.secureScreenEnabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
             YtFlossTheme(themeOption = settings.theme) {
                 YtFlossAppRoot(
                     viewModel = viewModel,
@@ -99,6 +129,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!signatureValid) return
         handleIntent(intent)
     }
 
@@ -125,8 +156,42 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isInPictureInPictureMode && !viewModel.settings.value.backgroundPlayback) {
+        if (signatureValid && !isInPictureInPictureMode && !viewModel.settings.value.backgroundPlayback) {
             viewModel.exoPlayer.pause()
+        }
+    }
+}
+
+@Composable
+private fun TamperedBuildScreen(onExit: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "Unofficial or Modified APK",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "This app's signing certificate does not match the official YT Floss release. Please install an official build from GitHub Releases.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onExit) {
+                Text("Close app")
+            }
         }
     }
 }
@@ -411,6 +476,7 @@ private fun YtFlossAppRoot(
                         onDeArrowChanged = viewModel::setDeArrowEnabled,
                         onPauseWatchHistoryChanged = viewModel::setPauseWatchHistory,
                         onPauseSearchHistoryChanged = viewModel::setPauseSearchHistory,
+                        onSecureScreenChanged = viewModel::setSecureScreenEnabled,
                         onBlockedKeywordsSaved = viewModel::setBlockedKeywords,
                         onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
                         onCheckUpdates = { viewModel.checkForUpdates(silent = false) },

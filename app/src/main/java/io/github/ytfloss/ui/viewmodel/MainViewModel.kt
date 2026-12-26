@@ -1411,6 +1411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPauseWatchHistory(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPauseWatchHistory(enabled) }
     fun setPauseSearchHistory(enabled: Boolean) = viewModelScope.launch { settingsRepo.setPauseSearchHistory(enabled) }
+    fun setSecureScreenEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setSecureScreenEnabled(enabled) }
     fun setBlockedKeywords(raw: String) = viewModelScope.launch { settingsRepo.setBlockedKeywords(raw) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoCheckUpdates(enabled) }
 

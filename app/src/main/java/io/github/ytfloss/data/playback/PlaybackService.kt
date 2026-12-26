@@ -193,6 +193,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        val app = applicationContext as? io.github.ytfloss.YtFlossApplication
+        if (app != null && !app.isOfficialRelease) {
+            stopSelf()
+            return
+        }
         val player = SharedPlayerHolder.getOrCreate(this)
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
