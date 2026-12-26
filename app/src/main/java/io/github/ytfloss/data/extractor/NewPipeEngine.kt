@@ -123,12 +123,30 @@ class NewPipeEngine {
             youtubeService.searchQHFactory.fromQuery(adjustedQuery)
         }
         if (page == null) {
-            val info = SearchInfo.getInfo(youtubeService, handler)
-            val items = info.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .map { it.toVideoItem(forceShort = shortsOnly, forceMusic = musicOnly) }
-                .let { list -> if (liveOnly) list.filter { it.isLive }.ifEmpty { list } else list }
-            PagedVideoResult(items = items, nextPage = info.nextPage)
+            val primaryInfo = if (musicOnly) {
+                runCatching { SearchInfo.getInfo(youtubeService, handler) }.getOrNull()
+            } else {
+                SearchInfo.getInfo(youtubeService, handler)
+            }
+            val primaryItems = primaryInfo?.relatedItems
+                ?.filterIsInstance<StreamInfoItem>()
+                ?.map { it.toVideoItem(forceShort = shortsOnly, forceMusic = musicOnly) }
+                ?.let { list -> if (liveOnly) list.filter { it.isLive }.ifEmpty { list } else list }
+                .orEmpty()
+            if (musicOnly && primaryItems.isEmpty()) {
+                val fallbackHandler = runCatching {
+                    youtubeService.searchQHFactory.fromQuery(adjustedQuery, listOf("videos"), "")
+                }.getOrElse {
+                    youtubeService.searchQHFactory.fromQuery(adjustedQuery)
+                }
+                val fallbackInfo = SearchInfo.getInfo(youtubeService, fallbackHandler)
+                val fallbackItems = fallbackInfo.relatedItems
+                    .filterIsInstance<StreamInfoItem>()
+                    .map { it.toVideoItem(forceShort = false, forceMusic = true) }
+                PagedVideoResult(items = fallbackItems, nextPage = fallbackInfo.nextPage)
+            } else {
+                PagedVideoResult(items = primaryItems, nextPage = primaryInfo?.nextPage)
+            }
         } else {
             val more = SearchInfo.getMoreItems(youtubeService, handler, page)
             val items = more.items

@@ -1,6 +1,7 @@
 package io.github.ytfloss.ui.viewmodel
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -12,6 +13,7 @@ import coil.imageLoader
 import io.github.ytfloss.data.model.UserControlHelpers
 import io.github.ytfloss.security.YouTubeAccountState
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
@@ -22,6 +24,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.YtFlossApplication
 import io.github.ytfloss.data.community.DeArrowOverride
@@ -1363,9 +1368,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _playerState.value = PlayerState()
     }
 
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
     private fun startPlaybackService() {
         runCatching {
-            app.startService(Intent(app, PlaybackService::class.java))
+            val existing = controllerFuture
+            if (existing != null && !existing.isCancelled) {
+                if (existing.isDone) {
+                    val controller = runCatching { existing.get() }.getOrNull()
+                    if (controller != null && controller.isConnected) return
+                    controllerFuture = null
+                } else {
+                    return
+                }
+            }
+            val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+            val future = MediaController.Builder(app, token).buildAsync()
+            controllerFuture = future
+            future.addListener(
+                { runCatching { future.get() } },
+                ContextCompat.getMainExecutor(app),
+            )
         }
     }
 
@@ -2356,6 +2379,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         exoPlayer.removeListener(playerListener)
         super.onCleared()
     }

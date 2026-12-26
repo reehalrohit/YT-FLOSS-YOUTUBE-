@@ -49,8 +49,8 @@ class V0312ThemesTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_12 first`() {
-        assertEquals("v0.3.12", AppChangelog.entries.first().version)
-        assertTrue(AppChangelog.entries.first().highlights.isNotEmpty())
+    fun `AppChangelog lists v0_3_12 with non-empty highlights`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.12" }
+        assertTrue(entry != null && entry.highlights.isNotEmpty())
     }
 }

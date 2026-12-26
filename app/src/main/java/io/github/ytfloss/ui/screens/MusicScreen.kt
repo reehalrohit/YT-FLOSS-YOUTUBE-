@@ -157,6 +157,14 @@ fun MusicScreen(
                 )
             }
 
+            !isLocalTab && !isLoading && tracks.isEmpty() -> {
+                EmptyStatePanel(
+                    title = "No tracks loaded yet",
+                    subtitle = "Tap Retry to fetch trending music for this mood.",
+                    action = { Button(onClick = onRefresh) { Text("Retry") } },
+                )
+            }
+
             else -> {
                 val uniqueTracks = remember(displayedTracks) { displayedTracks.distinctBy { it.id } }
                 LazyColumn(

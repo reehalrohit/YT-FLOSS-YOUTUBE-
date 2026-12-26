@@ -318,6 +318,7 @@ object SharedPlayerHolder {
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         val app = applicationContext as? io.github.ytfloss.YtFlossApplication
@@ -325,6 +326,12 @@ class PlaybackService : MediaSessionService() {
             stopSelf()
             return
         }
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(io.github.ytfloss.YtFlossApplication.CHANNEL_PLAYBACK)
+                .setChannelName(io.github.ytfloss.R.string.notification_channel_playback)
+                .build(),
+        )
         val player = SharedPlayerHolder.getOrCreate(this)
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -335,22 +342,31 @@ class PlaybackService : MediaSessionService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        mediaSession = MediaSession.Builder(this, player)
+        val session = MediaSession.Builder(this, player)
             .setSessionActivity(pendingIntent)
             .build()
+        mediaSession = session
+        addSession(session)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady) {
+        if (player == null ||
+            !player.playWhenReady ||
+            player.mediaItemCount == 0 ||
+            player.playbackState == androidx.media3.common.Player.STATE_ENDED
+        ) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
-        mediaSession?.release()
+        mediaSession?.let { session ->
+            removeSession(session)
+            session.release()
+        }
         mediaSession = null
         super.onDestroy()
     }

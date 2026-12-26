@@ -350,6 +350,13 @@ private fun YtFlossAppRoot(
             activeTab = BottomTab.HOME
         }
     }
+    LaunchedEffect(activeTab) {
+        when (activeTab) {
+            BottomTab.SHORTS -> viewModel.ensureShortsLoaded()
+            BottomTab.MUSIC -> viewModel.ensureMusicLoaded()
+            else -> Unit
+        }
+    }
 
     var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
     val uiScope = rememberCoroutineScope()

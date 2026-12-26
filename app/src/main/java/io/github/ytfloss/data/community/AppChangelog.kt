@@ -13,6 +13,16 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.13",
+            title = "Background Playback, Music Tab & Crash Fix",
+            highlights = listOf(
+                "Fixed NullPointerException in ConcurrentHashMap when caching missing LRCLIB lyrics or DeArrow overrides",
+                "Fixed background playback on Android 15 by registering the MediaSession with a persistent media notification and MediaController binding",
+                "Added android:stopWithTask=\"false\" so active background audio keeps playing when swiping the app away",
+                "Fixed the Music (and Shorts) tabs failing to load on open by wiring lazy tab loading, adding music_songs → videos search fallback, and adding a Retry empty state",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.12",
             title = "21 Curated Material 3 Themes",
             highlights = listOf(

@@ -47,11 +47,13 @@ data class DeArrowOverride(
 class CommunityApis(
     private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
 ) {
+    private data class DeArrowCacheEntry(val value: DeArrowOverride?)
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val deArrowCache = ConcurrentHashMap<String, DeArrowOverride?>()
+    private val deArrowCache = ConcurrentHashMap<String, DeArrowCacheEntry>()
     private val rydCache = ConcurrentHashMap<String, DislikeStats>()
 
-    private fun <V> putBounded(map: ConcurrentHashMap<String, V>, key: String, value: V, maxSize: Int = MAX_CACHE_ENTRIES) {
+    private fun <V : Any> putBounded(map: ConcurrentHashMap<String, V>, key: String, value: V, maxSize: Int = MAX_CACHE_ENTRIES) {
         if (map.size >= maxSize) {
             val iter = map.keys.iterator()
             var removed = 0
@@ -106,7 +108,7 @@ class CommunityApis(
 
     suspend fun getDeArrowOverride(videoId: String): DeArrowOverride? = withContext(Dispatchers.IO) {
         if (videoId.length != 11) return@withContext null
-        if (deArrowCache.containsKey(videoId)) return@withContext deArrowCache[videoId]
+        deArrowCache[videoId]?.let { return@withContext it.value }
         val url = "https://sponsor.ajay.app/api/branding?videoID=$videoId"
         val result = runCatching {
             val req = Request.Builder().url(url).get().build()
@@ -116,7 +118,7 @@ class CommunityApis(
                 parseDeArrow(body, videoId)
             }
         }.getOrNull()
-        putBounded(deArrowCache, videoId, result)
+        putBounded(deArrowCache, videoId, DeArrowCacheEntry(result))
         result
     }
 

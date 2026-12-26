@@ -22,8 +22,10 @@ data class LyricsResult(
 class LrclibClient(
     private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
 ) {
+    private data class LyricsCacheEntry(val value: LyricsResult?)
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val cache = ConcurrentHashMap<String, LyricsResult?>()
+    private val cache = ConcurrentHashMap<String, LyricsCacheEntry>()
 
     fun clearCache() {
         cache.clear()
@@ -36,7 +38,7 @@ class LrclibClient(
     ): LyricsResult? = withContext(Dispatchers.IO) {
         val cleanTitle = cleanTrackTitle(trackTitle)
         val cacheKey = "${cleanTitle.lowercase()}|${artistName.lowercase()}"
-        if (cache.containsKey(cacheKey)) return@withContext cache[cacheKey]
+        cache[cacheKey]?.let { return@withContext it.value }
 
         val encodedTrack = URLEncoder.encode(cleanTitle, "UTF-8")
         val encodedArtist = URLEncoder.encode(artistName.replace(" - Topic", "").trim(), "UTF-8")
@@ -65,7 +67,7 @@ class LrclibClient(
                 removed++
             }
         }
-        cache[cacheKey] = result
+        cache[cacheKey] = LyricsCacheEntry(result)
         result
     }
 
