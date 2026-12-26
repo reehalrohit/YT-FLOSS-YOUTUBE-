@@ -17,10 +17,12 @@ import io.github.ytfloss.data.extractor.NewPipeEngine
 import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
 import io.github.ytfloss.data.extractor.YtDlpEngine
 import io.github.ytfloss.data.preferences.SettingsRepository
+import io.github.ytfloss.security.CrashReporter
 import io.github.ytfloss.security.SignatureVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class YtFlossApplication : Application(), ImageLoaderFactory {
@@ -49,6 +51,7 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         isOfficialRelease = SignatureVerifier.isOfficialBuild(this)
         createNotificationChannels()
 
@@ -66,10 +69,13 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
             database = database,
         )
 
-        // Warm up NewPipeExtractor only on verified builds; yt-dlp initializes lazily when needed
+        // Warm up NewPipeExtractor with the user's saved content region on verified builds
         if (isOfficialRelease) {
             appScope.launch {
-                runCatching { newPipeEngine.ensureInitialized() }
+                val savedCountry = runCatching {
+                    settingsRepository.settingsFlow.first().contentCountry
+                }.getOrDefault("IN")
+                runCatching { newPipeEngine.ensureInitialized(savedCountry) }
             }
         }
     }

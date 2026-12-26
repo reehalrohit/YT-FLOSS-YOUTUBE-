@@ -1,8 +1,11 @@
 package io.github.ytfloss.data.download
 
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import androidx.core.app.NotificationCompat
@@ -21,7 +24,11 @@ import io.github.ytfloss.data.model.DownloadMode
 import io.github.ytfloss.data.model.DownloadStatus
 import io.github.ytfloss.util.Formatters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -29,7 +36,8 @@ import java.io.FileOutputStream
 
 /**
  * Resilient foreground WorkManager worker executing yt-dlp (+ FFmpeg) or
- * NewPipe Direct HTTP downloads with live notification progress updates.
+ * NewPipe Direct HTTP downloads with live notification progress updates,
+ * inline Cancel action, and MediaStore indexing on completion.
  */
 class DownloadWorker(
     appContext: Context,
@@ -56,7 +64,8 @@ class DownloadWorker(
         val notificationId = taskId.hashCode() and 0x7fffffff
 
         val dao = app.database.downloadDao()
-        setForeground(createForegroundInfo(notificationId, title, 0))
+        val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        setForeground(createForegroundInfo(notificationId, taskId, title, 0))
         dao.updateState(taskId, DownloadStatus.RUNNING.name, 0.02f, -1L, null, null)
 
         return try {
@@ -77,8 +86,8 @@ class DownloadWorker(
                     if (progress < 0.99f && (now - lastDbWriteMs) < 450L) return@download
                     lastDbWriteMs = now
                     val pct = (progress * 100).toInt().coerceIn(0, 100)
-                    notifyProgress(notificationId, title, pct, Formatters.formatEta(eta))
-                    kotlinx.coroutines.runBlocking {
+                    notifyProgress(notificationId, taskId, title, pct, Formatters.formatEta(eta))
+                    dbScope.launch {
                         dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, eta, null, null)
                     }
                 }
@@ -88,14 +97,15 @@ class DownloadWorker(
                     if (progress < 0.99f && (now - lastDbWriteMs) < 450L) return@downloadViaNewPipe
                     lastDbWriteMs = now
                     val pct = (progress * 100).toInt().coerceIn(0, 100)
-                    notifyProgress(notificationId, title, pct, "")
-                    kotlinx.coroutines.runBlocking {
+                    notifyProgress(notificationId, taskId, title, pct, "")
+                    dbScope.launch {
                         dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, -1L, null, null)
                     }
                 }
             }
 
             result.onSuccess { path ->
+                indexInMediaStore(path)
                 dao.updateState(taskId, DownloadStatus.COMPLETED.name, 1f, 0L, path, null)
                 notifyCompleted(notificationId, title, success = true)
             }.onFailure { err ->
@@ -109,6 +119,21 @@ class DownloadWorker(
             dao.updateState(taskId, DownloadStatus.CANCELLED.name, 0f, -1L, null, null)
             notificationManager.cancel(notificationId)
             Result.failure()
+        } finally {
+            dbScope.cancel()
+        }
+    }
+
+    private fun indexInMediaStore(path: String) {
+        val file = File(path)
+        if (!file.exists() || !file.isFile) return
+        runCatching {
+            MediaScannerConnection.scanFile(
+                applicationContext,
+                arrayOf(file.absolutePath),
+                arrayOf(Formatters.mimeTypeForPath(file.absolutePath)),
+                null,
+            )
         }
     }
 
@@ -171,13 +196,26 @@ class DownloadWorker(
         }
     }
 
-    private fun createForegroundInfo(notificationId: Int, title: String, pct: Int): ForegroundInfo {
+    private fun cancelPendingIntent(taskId: String, notificationId: Int): PendingIntent {
+        val intent = Intent(applicationContext, DownloadCancelReceiver::class.java).apply {
+            putExtra(KEY_TASK_ID, taskId)
+        }
+        return PendingIntent.getBroadcast(
+            applicationContext,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun createForegroundInfo(notificationId: Int, taskId: String, title: String, pct: Int): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, YtFlossApplication.CHANNEL_DOWNLOADS)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title.ifBlank { "Downloading media" })
             .setContentText("Preparing download…")
             .setProgress(100, pct, pct == 0)
             .setOngoing(true)
+            .addAction(0, "Cancel", cancelPendingIntent(taskId, notificationId))
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -186,7 +224,7 @@ class DownloadWorker(
         }
     }
 
-    private fun notifyProgress(notificationId: Int, title: String, pct: Int, eta: String) {
+    private fun notifyProgress(notificationId: Int, taskId: String, title: String, pct: Int, eta: String) {
         val text = if (eta.isNotBlank()) "$pct% • $eta" else "$pct%"
         val notification = NotificationCompat.Builder(applicationContext, YtFlossApplication.CHANNEL_DOWNLOADS)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -195,6 +233,7 @@ class DownloadWorker(
             .setProgress(100, pct, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .addAction(0, "Cancel", cancelPendingIntent(taskId, notificationId))
             .build()
         runCatching { notificationManager.notify(notificationId, notification) }
     }

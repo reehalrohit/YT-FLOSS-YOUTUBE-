@@ -19,10 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.Settings
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.TasteProfileSummary
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.ui.components.FlowBrandTopBar
@@ -55,6 +58,7 @@ fun LibraryScreen(
     activeEngine: StreamEngine,
     ytDlpVersion: String?,
     tasteProfile: TasteProfileSummary = TasteProfileSummary(emptyList(), emptyList(), 0),
+    crashReportsCount: Int = 0,
     onHistoryClick: () -> Unit,
     onPlaylistsClick: () -> Unit,
     onWatchLaterClick: () -> Unit,
@@ -63,6 +67,8 @@ fun LibraryScreen(
     onDownloadsClick: () -> Unit,
     onSavedShortsClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onCrashReportsClick: () -> Unit = {},
+    onAboutClick: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         FlowBrandTopBar(
@@ -228,6 +234,22 @@ fun LibraryScreen(
                     title = "Engine & Downloads",
                     subtitle = "NewPipeExtractor, yt-dlp, FFmpeg updater",
                     onClick = onSettingsClick,
+                )
+            }
+            item(key = "row_crash_reports") {
+                LibraryRow(
+                    icon = Icons.Outlined.BugReport,
+                    title = "Crash Reports",
+                    subtitle = if (crashReportsCount == 0) "No local crash logs" else "$crashReportsCount local report(s)",
+                    onClick = onCrashReportsClick,
+                )
+            }
+            item(key = "row_about") {
+                LibraryRow(
+                    icon = Icons.Outlined.Info,
+                    title = "About YT Floss",
+                    subtitle = "v${BuildConfig.VERSION_NAME} • GPLv3 • Cert fingerprint",
+                    onClick = onAboutClick,
                 )
             }
             item(key = "spacer_bottom") {

@@ -31,7 +31,15 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
--keep class androidx.media3.** { *; }
+-keep class androidx.media3.exoplayer.hls.** { *; }
+-keep class androidx.media3.exoplayer.dash.** { *; }
+-keep class androidx.media3.exoplayer.source.** { *; }
+-keep class androidx.media3.datasource.** { *; }
+-keep class androidx.media3.session.** { *; }
+-keep class androidx.media3.decoder.** { *; }
+-keep class androidx.media3.ui.** { *; }
+-keep class androidx.media3.extractor.** { *; }
+-keep class androidx.media3.common.util.UnstableApi { *; }
 
 # Room entities
 -keep class io.github.ytfloss.data.db.** { *; }

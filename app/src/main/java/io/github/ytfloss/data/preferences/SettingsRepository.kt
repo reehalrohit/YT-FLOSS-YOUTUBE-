@@ -22,6 +22,8 @@ data class UserSettings(
     val downloadEngine: DownloadEngine = DownloadEngine.YTDLP,
     val preferredQualityHeight: Int = 720,
     val mobileQualityHeight: Int = 480,
+    val preferredCodec: io.github.ytfloss.data.model.VideoCodecPreference = io.github.ytfloss.data.model.VideoCodecPreference.AUTO,
+    val preferredCaptionLang: String = "",
     val defaultDownloadQuality: String = "1080p",
     val wifiOnlyDownloads: Boolean = false,
     val embedSubtitles: Boolean = true,
@@ -79,6 +81,8 @@ class SettingsRepository(private val context: Context) {
         val DOWNLOAD_ENGINE = stringPreferencesKey("download_engine")
         val PREFERRED_QUALITY = intPreferencesKey("preferred_quality_height")
         val MOBILE_QUALITY = intPreferencesKey("mobile_quality_height")
+        val PREFERRED_CODEC = stringPreferencesKey("preferred_codec")
+        val PREFERRED_CAPTION_LANG = stringPreferencesKey("preferred_caption_lang")
         val DOWNLOAD_QUALITY = stringPreferencesKey("default_download_quality")
         val WIFI_ONLY_DL = booleanPreferencesKey("wifi_only_downloads")
         val EMBED_SUBS = booleanPreferencesKey("embed_subtitles")
@@ -127,6 +131,10 @@ class SettingsRepository(private val context: Context) {
             downloadEngine = p[Keys.DOWNLOAD_ENGINE]?.let { runCatching { DownloadEngine.valueOf(it) }.getOrNull() } ?: DownloadEngine.YTDLP,
             preferredQualityHeight = p[Keys.PREFERRED_QUALITY] ?: 720,
             mobileQualityHeight = p[Keys.MOBILE_QUALITY] ?: 480,
+            preferredCodec = p[Keys.PREFERRED_CODEC]?.let {
+                runCatching { io.github.ytfloss.data.model.VideoCodecPreference.valueOf(it) }.getOrNull()
+            } ?: io.github.ytfloss.data.model.VideoCodecPreference.AUTO,
+            preferredCaptionLang = p[Keys.PREFERRED_CAPTION_LANG].orEmpty(),
             defaultDownloadQuality = p[Keys.DOWNLOAD_QUALITY] ?: "1080p",
             wifiOnlyDownloads = p[Keys.WIFI_ONLY_DL] ?: false,
             embedSubtitles = p[Keys.EMBED_SUBS] ?: true,
@@ -174,6 +182,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDownloadEngine(engine: DownloadEngine) { context.dataStore.edit { it[Keys.DOWNLOAD_ENGINE] = engine.name } }
     suspend fun setPreferredQuality(height: Int) { context.dataStore.edit { it[Keys.PREFERRED_QUALITY] = height } }
     suspend fun setMobileQuality(height: Int) { context.dataStore.edit { it[Keys.MOBILE_QUALITY] = height } }
+    suspend fun setPreferredCodec(codec: io.github.ytfloss.data.model.VideoCodecPreference) { context.dataStore.edit { it[Keys.PREFERRED_CODEC] = codec.name } }
+    suspend fun setPreferredCaptionLang(lang: String) { context.dataStore.edit { it[Keys.PREFERRED_CAPTION_LANG] = lang } }
     suspend fun setWifiOnlyDownloads(enabled: Boolean) { context.dataStore.edit { it[Keys.WIFI_ONLY_DL] = enabled } }
     suspend fun setEmbedSubtitles(enabled: Boolean) { context.dataStore.edit { it[Keys.EMBED_SUBS] = enabled } }
     suspend fun setDownloadEmbedThumbnail(enabled: Boolean) { context.dataStore.edit { it[Keys.DL_EMBED_THUMB] = enabled } }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FastRewind
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Lock
@@ -172,6 +174,7 @@ fun PlayerScreen(
     onSelectSubtitle: (SubtitleOption?) -> Unit,
     onSkipPendingSponsor: () -> Unit,
     onSeekToLive: () -> Unit = {},
+    onSwitchToAudio: () -> Unit = {},
     onSwitchEngine: (StreamEngine) -> Unit,
     onPlayNext: () -> Unit = {},
     onToggleLoop: () -> Unit = {},
@@ -226,6 +229,7 @@ fun PlayerScreen(
     var scrubProgress by remember { mutableFloatStateOf(0f) }
 
     var gestureHudText by remember { mutableStateOf<String?>(null) }
+    var cumulativeSeekSeconds by remember { mutableIntStateOf(0) }
     val minimizeOffsetY = remember { Animatable(0f) }
 
     val anyMenuOpen = showQualityMenu || showSubtitleMenu || showSpeedMenu || showSleepMenu
@@ -246,11 +250,12 @@ fun PlayerScreen(
         }
     }
 
-    // Clear temporary gesture/seek HUD
+    // Clear temporary gesture/seek HUD and reset cumulative seek counter
     LaunchedEffect(gestureHudText) {
         if (gestureHudText != null) {
             delay(950L)
             gestureHudText = null
+            cumulativeSeekSeconds = 0
         }
     }
 
@@ -352,9 +357,15 @@ fun PlayerScreen(
                         onDoubleTap = { offset ->
                             if (isLocked || !enableDoubleTapSeek) return@detectTapGestures
                             val isRight = offset.x > size.width / 2f
-                            val deltaMs = if (isRight) seekStepSeconds * 1000L else -seekStepSeconds * 1000L
-                            seekByDelta(deltaMs)
-                            gestureHudText = if (isRight) "+${seekStepSeconds}s »" else "« -${seekStepSeconds}s"
+                            val step = if (isRight) seekStepSeconds else -seekStepSeconds
+                            val nextTotal = if ((isRight && cumulativeSeekSeconds > 0) || (!isRight && cumulativeSeekSeconds < 0)) {
+                                cumulativeSeekSeconds + step
+                            } else {
+                                step
+                            }
+                            cumulativeSeekSeconds = nextTotal
+                            seekByDelta(step * 1000L)
+                            gestureHudText = if (isRight) "+${nextTotal}s »" else "« ${nextTotal}s"
                         },
                         onPress = {
                             if (isLocked) {
@@ -512,7 +523,8 @@ fun PlayerScreen(
                                 0.7f to Color.Black.copy(alpha = 0.28f),
                                 1f to Color.Black.copy(alpha = 0.78f),
                             ),
-                        ),
+                        )
+                        .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier),
                 ) {
                     // Top bar: minimize/back, fullscreen title, engine badge, aspect ratio, lock, CC, speed, quality
                     Row(
@@ -1234,6 +1246,11 @@ fun PlayerScreen(
                         icon = if (isWatchLater) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         label = if (isWatchLater) "Saved" else "Save",
                         onClick = onOpenSaveDialog,
+                    )
+                    PlayerActionPill(
+                        icon = Icons.Outlined.Headphones,
+                        label = "Audio",
+                        onClick = onSwitchToAudio,
                     )
                     if (!isLive) {
                         PlayerActionPill(

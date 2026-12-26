@@ -1,11 +1,19 @@
 package io.github.ytfloss
 
 import android.Manifest
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
@@ -47,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.data.model.ThemeOption
@@ -56,8 +65,10 @@ import io.github.ytfloss.ui.components.BottomTab
 import io.github.ytfloss.ui.components.DownloadBottomSheet
 import io.github.ytfloss.ui.components.FlowBottomNavigationBar
 import io.github.ytfloss.ui.components.MiniPlayerBar
+import io.github.ytfloss.ui.screens.AboutScreen
 import io.github.ytfloss.ui.screens.BucketListScreen
 import io.github.ytfloss.ui.screens.ChannelScreen
+import io.github.ytfloss.ui.screens.CrashReportsScreen
 import io.github.ytfloss.ui.screens.DownloadsScreen
 import io.github.ytfloss.ui.screens.HomeScreen
 import io.github.ytfloss.ui.screens.LibraryScreen
@@ -72,13 +83,21 @@ import io.github.ytfloss.ui.screens.ShortsScreen
 import io.github.ytfloss.ui.screens.SubscriptionsScreen
 import io.github.ytfloss.ui.theme.YtFlossTheme
 import io.github.ytfloss.ui.viewmodel.MainViewModel
+import java.io.File
 import kotlinx.coroutines.launch
+
+private const val ACTION_PIP_CONTROL = "io.github.ytfloss.ACTION_PIP_CONTROL"
+private const val EXTRA_PIP_CONTROL = "control"
+private const val PIP_TOGGLE_PLAY = 1
+private const val PIP_SEEK_FORWARD = 2
 
 private sealed interface SubRoute {
     data object None : SubRoute
     data object Search : SubRoute
     data object Downloads : SubRoute
     data object Settings : SubRoute
+    data object CrashReports : SubRoute
+    data object About : SubRoute
     data object History : SubRoute
     data object WatchLater : SubRoute
     data object LikedVideos : SubRoute
@@ -91,6 +110,17 @@ private sealed interface SubRoute {
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private var signatureValid: Boolean = false
+    private var pipReceiverRegistered: Boolean = false
+
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!signatureValid || intent?.action != ACTION_PIP_CONTROL) return
+            when (intent.getIntExtra(EXTRA_PIP_CONTROL, 0)) {
+                PIP_TOGGLE_PLAY -> viewModel.togglePlayPause()
+                PIP_SEEK_FORWARD -> viewModel.seekBy(10_000L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -107,10 +137,17 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        val filter = IntentFilter(ACTION_PIP_CONTROL)
+        ContextCompat.registerReceiver(this, pipReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        pipReceiverRegistered = true
+
         handleIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsState()
+            val playerState by viewModel.playerState.collectAsState()
+            val pendingInstallApk by viewModel.pendingInstallApk.collectAsState()
+
             LaunchedEffect(settings.secureScreenEnabled) {
                 if (settings.secureScreenEnabled) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -118,6 +155,17 @@ class MainActivity : ComponentActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
             }
+
+            LaunchedEffect(playerState.isPlaying, playerState.isExpanded) {
+                updatePipParams(isPlaying = playerState.isPlaying, isVideoExpanded = playerState.isExpanded)
+            }
+
+            LaunchedEffect(pendingInstallApk) {
+                val apkFile = pendingInstallApk ?: return@LaunchedEffect
+                viewModel.consumePendingInstallApk()
+                installVerifiedApk(apkFile)
+            }
+
             YtFlossTheme(themeOption = settings.theme) {
                 YtFlossAppRoot(
                     viewModel = viewModel,
@@ -145,13 +193,77 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun buildPipParams(isPlaying: Boolean, isVideoExpanded: Boolean): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val toggleIntent = PendingIntent.getBroadcast(
+            this,
+            PIP_TOGGLE_PLAY,
+            Intent(ACTION_PIP_CONTROL).setPackage(packageName).putExtra(EXTRA_PIP_CONTROL, PIP_TOGGLE_PLAY),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val forwardIntent = PendingIntent.getBroadcast(
+            this,
+            PIP_SEEK_FORWARD,
+            Intent(ACTION_PIP_CONTROL).setPackage(packageName).putExtra(EXTRA_PIP_CONTROL, PIP_SEEK_FORWARD),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val playPauseAction = RemoteAction(
+            Icon.createWithResource(
+                this,
+                if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            ),
+            if (isPlaying) "Pause" else "Play",
+            if (isPlaying) "Pause video" else "Play video",
+            toggleIntent,
+        )
+        val forwardAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_media_ff),
+            "+10s",
+            "Seek forward 10 seconds",
+            forwardIntent,
+        )
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(listOf(playPauseAction, forwardAction))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(isPlaying && isVideoExpanded)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams(isPlaying: Boolean, isVideoExpanded: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            buildPipParams(isPlaying, isVideoExpanded)?.let { params ->
+                runCatching { setPictureInPictureParams(params) }
+            }
+        }
+    }
+
     private fun enterPipMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            runCatching { enterPictureInPictureMode(params) }
+            val st = viewModel.playerState.value
+            buildPipParams(isPlaying = st.isPlaying, isVideoExpanded = true)?.let { params ->
+                runCatching { enterPictureInPictureMode(params) }
+            }
         }
+    }
+
+    private fun installVerifiedApk(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, "Allow \"Install unknown apps\" for YT Floss to update", Toast.LENGTH_LONG).show()
+            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            runCatching { startActivity(permIntent) }
+            return
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(this, "${packageName}.fileprovider", apkFile)
+        }.getOrNull() ?: return
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(installIntent) }
+            .onFailure { Toast.makeText(this, "Could not launch installer", Toast.LENGTH_SHORT).show() }
     }
 
     override fun onStop() {
@@ -159,6 +271,14 @@ class MainActivity : ComponentActivity() {
         if (signatureValid && !isInPictureInPictureMode && !viewModel.settings.value.backgroundPlayback) {
             viewModel.exoPlayer.pause()
         }
+    }
+
+    override fun onDestroy() {
+        if (pipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipReceiver) }
+            pipReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 }
 
@@ -263,6 +383,9 @@ private fun YtFlossAppRoot(
     val isUpdatingYtDlp by viewModel.isUpdatingYtDlp.collectAsState()
     val latestRelease by viewModel.latestRelease.collectAsState()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
+    val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
+    val crashReports by viewModel.crashReports.collectAsState()
+    val pendingChannelUrl by viewModel.pendingChannelUrl.collectAsState()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsState()
     val sleepAtEndOfMedia by viewModel.sleepAtEndOfMedia.collectAsState()
     val loopVideo by viewModel.loopVideo.collectAsState()
@@ -349,6 +472,12 @@ private fun YtFlossAppRoot(
         subRoute = SubRoute.Channel(url)
     }
 
+    LaunchedEffect(pendingChannelUrl) {
+        val url = pendingChannelUrl ?: return@LaunchedEffect
+        viewModel.consumePendingChannelUrl()
+        openChannel(url)
+    }
+
     val openDownloadWithPermission: (io.github.ytfloss.data.model.VideoItem) -> Unit = { vid ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -423,6 +552,9 @@ private fun YtFlossAppRoot(
                         onBack = { subRoute = SubRoute.None },
                         onVideoClick = { viewModel.playVideo(it) },
                         onDownloadClick = openDownloadWithPermission,
+                        canLoadMore = searchState.canLoadMore,
+                        isLoadingMore = searchState.isLoadingMore,
+                        onLoadMore = viewModel::loadMoreSearchResults,
                     )
 
                     SubRoute.Downloads -> DownloadsScreen(
@@ -430,6 +562,8 @@ private fun YtFlossAppRoot(
                         onBack = { subRoute = SubRoute.None },
                         onCancel = viewModel::cancelDownload,
                         onDelete = viewModel::deleteDownload,
+                        onRetry = viewModel::retryDownload,
+                        onPlayLocal = viewModel::playLocalDownload,
                     )
 
                     SubRoute.Settings -> SettingsScreen(
@@ -439,6 +573,8 @@ private fun YtFlossAppRoot(
                         isUpdatingYtDlp = isUpdatingYtDlp,
                         latestRelease = latestRelease,
                         isCheckingUpdate = isCheckingUpdate,
+                        updateDownloadProgress = updateDownloadProgress,
+                        crashReportsCount = crashReports.size,
                         onBack = { subRoute = SubRoute.None },
                         onThemeSelected = viewModel::setTheme,
                         onStartTabSelected = viewModel::setDefaultStartTab,
@@ -454,6 +590,8 @@ private fun YtFlossAppRoot(
                         onDownloadEngineSelected = viewModel::setDownloadEngine,
                         onPreferredQualitySelected = viewModel::setPreferredQuality,
                         onMobileQualitySelected = viewModel::setMobileQuality,
+                        onPreferredCodecSelected = viewModel::setPreferredCodec,
+                        onPreferredCaptionSelected = viewModel::setPreferredCaptionLang,
                         onWifiOnlyDownloadsChanged = viewModel::setWifiOnlyDownloads,
                         onEmbedSubsChanged = viewModel::setEmbedSubtitles,
                         onDownloadEmbedThumbChanged = viewModel::setDownloadEmbedThumbnail,
@@ -480,6 +618,15 @@ private fun YtFlossAppRoot(
                         onBlockedKeywordsSaved = viewModel::setBlockedKeywords,
                         onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
                         onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                        onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                        onOpenCrashReports = {
+                            viewModel.refreshCrashReports()
+                            subRoute = SubRoute.CrashReports
+                        },
+                        onOpenAbout = {
+                            viewModel.refreshCrashReports()
+                            subRoute = SubRoute.About
+                        },
                         onImportNewPipeSubs = { importSubsLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         onExportNewPipeSubs = { exportSubsLauncher.launch("yt-floss-newpipe-subscriptions.json") },
                         onImportFullBackup = { importFullBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -489,6 +636,25 @@ private fun YtFlossAppRoot(
                         onClearSearchHistory = viewModel::clearSearchHistory,
                         onClearCaches = viewModel::clearAllCaches,
                         onResetDefaults = viewModel::resetAllSettings,
+                    )
+
+                    SubRoute.CrashReports -> CrashReportsScreen(
+                        reports = crashReports,
+                        onBack = { subRoute = SubRoute.None },
+                        onDeleteReport = viewModel::deleteCrashReport,
+                        onClearAll = viewModel::clearCrashReports,
+                    )
+
+                    SubRoute.About -> AboutScreen(
+                        crashReportsCount = crashReports.size,
+                        ytDlpVersion = ytDlpVersion,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onBack = { subRoute = SubRoute.None },
+                        onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                        onOpenCrashReports = {
+                            viewModel.refreshCrashReports()
+                            subRoute = SubRoute.CrashReports
+                        },
                     )
 
                     SubRoute.History -> BucketListScreen(
@@ -559,13 +725,15 @@ private fun YtFlossAppRoot(
                         isLoading = channelState.isLoading,
                         errorMessage = channelState.errorMessage,
                         onBack = { subRoute = SubRoute.None },
-                        onRetry = { viewModel.loadChannel(route.url) },
+                        onRetry = { viewModel.loadChannel(route.url, tab = channelState.selectedTab) },
                         onToggleSubscribe = viewModel::toggleSubscribeChannel,
                         onVideoClick = { viewModel.playVideo(it) },
                         onWatchLaterClick = {
                             viewModel.toggleSaved(it, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
                         },
                         onDownloadClick = openDownloadWithPermission,
+                        selectedTab = channelState.selectedTab,
+                        onTabSelected = viewModel::selectChannelTab,
                     )
 
                     SubRoute.None -> when (activeTab) {
@@ -651,6 +819,7 @@ private fun YtFlossAppRoot(
                             activeEngine = settings.streamEngine,
                             ytDlpVersion = ytDlpVersion,
                             tasteProfile = tasteProfile,
+                            crashReportsCount = crashReports.size,
                             onHistoryClick = { subRoute = SubRoute.History },
                             onPlaylistsClick = { subRoute = SubRoute.Playlists },
                             onWatchLaterClick = { subRoute = SubRoute.WatchLater },
@@ -659,6 +828,14 @@ private fun YtFlossAppRoot(
                             onDownloadsClick = { subRoute = SubRoute.Downloads },
                             onSavedShortsClick = { subRoute = SubRoute.SavedShorts },
                             onSettingsClick = { subRoute = SubRoute.Settings },
+                            onCrashReportsClick = {
+                                viewModel.refreshCrashReports()
+                                subRoute = SubRoute.CrashReports
+                            },
+                            onAboutClick = {
+                                viewModel.refreshCrashReports()
+                                subRoute = SubRoute.About
+                            },
                         )
                     }
                 }
@@ -803,6 +980,7 @@ private fun PlayerScreenOverlay(
         onSelectSubtitle = viewModel::selectSubtitle,
         onSkipPendingSponsor = viewModel::skipPendingSponsor,
         onSeekToLive = viewModel::seekToLiveEdge,
+        onSwitchToAudio = viewModel::switchCurrentVideoToAudio,
         onSwitchEngine = { eng -> viewModel.playVideo(video, expand = true, overrideEngine = eng, bypassCache = true) },
         onPlayNext = viewModel::playNextRelated,
         onToggleLoop = viewModel::toggleLoopVideo,

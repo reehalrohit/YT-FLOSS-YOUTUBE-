@@ -7,6 +7,10 @@ object Formatters {
     private val YOUTUBE_ID_REGEX = Regex(
         """(?:youtube\.com/(?:watch\?v=|embed/|shorts/|live/|music\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})"""
     )
+    private val PLAYLIST_ID_REGEX = Regex("""[?&]list=([A-Za-z0-9_-]{10,})""")
+    private val CHANNEL_URL_REGEX = Regex(
+        """https?://(?:www\.|m\.)?youtube\.com/(?:@[A-Za-z0-9._-]+|channel/UC[A-Za-z0-9_-]{20,}|c/[A-Za-z0-9._-]+|user/[A-Za-z0-9._-]+)""",
+    )
 
     fun extractVideoId(input: String): String? {
         val trimmed = input.trim()
@@ -14,6 +18,31 @@ object Formatters {
             return trimmed
         }
         return YOUTUBE_ID_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+    }
+
+    fun extractPlaylistId(input: String): String? =
+        PLAYLIST_ID_REGEX.find(input.trim())?.groupValues?.getOrNull(1)
+
+    fun extractChannelUrl(input: String): String? =
+        CHANNEL_URL_REGEX.find(input.trim())?.value
+
+    fun isAudioPath(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in setOf("mp3", "m4a", "opus", "ogg", "oga", "flac", "aac", "wav")
+    }
+
+    fun mimeTypeForPath(path: String): String {
+        return when (path.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "mp3" -> "audio/mpeg"
+            "m4a", "aac" -> "audio/mp4"
+            "opus", "ogg", "oga" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "mp4" -> "video/mp4"
+            else -> if (isAudioPath(path)) "audio/*" else "video/*"
+        }
     }
 
     fun isYouTubeUrl(input: String): Boolean {

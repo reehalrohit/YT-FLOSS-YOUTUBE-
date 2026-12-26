@@ -375,6 +375,7 @@ class YtDlpEngine(private val context: Context) {
                                     sourceEngine = StreamEngine.YTDLP,
                                     isHls = isHls,
                                     isDash = isDash,
+                                    codec = vcodec,
                                 ),
                             )
                         }

@@ -70,10 +70,28 @@ class MediaRepository(
         newPipeEngine.getTrendingFeed(category)
     }
 
-    suspend fun search(query: String, shortsOnly: Boolean = false, musicOnly: Boolean = false): Result<List<VideoItem>> =
-        runCatching {
-            newPipeEngine.search(query, shortsOnly = shortsOnly, musicOnly = musicOnly)
-        }
+    suspend fun search(
+        query: String,
+        shortsOnly: Boolean = false,
+        musicOnly: Boolean = false,
+        liveOnly: Boolean = false,
+    ): Result<List<VideoItem>> = runCatching {
+        newPipeEngine.search(query, shortsOnly = shortsOnly, musicOnly = musicOnly, liveOnly = liveOnly)
+    }
+
+    suspend fun searchPaged(
+        query: String,
+        shortsOnly: Boolean = false,
+        musicOnly: Boolean = false,
+        liveOnly: Boolean = false,
+        page: org.schabi.newpipe.extractor.Page? = null,
+    ): Result<PagedVideoResult> = runCatching {
+        newPipeEngine.searchPaged(query, shortsOnly = shortsOnly, musicOnly = musicOnly, liveOnly = liveOnly, page = page)
+    }
+
+    suspend fun getPlaylistVideos(playlistUrl: String): Result<Pair<String, List<VideoItem>>> = runCatching {
+        newPipeEngine.getPlaylistVideos(playlistUrl)
+    }
 
     suspend fun getSearchSuggestions(query: String): List<String> =
         newPipeEngine.getSearchSuggestions(query)
@@ -92,8 +110,8 @@ class MediaRepository(
         newPipeEngine.getComments(videoUrl)
     }
 
-    suspend fun getChannel(channelUrl: String): Result<ChannelItem> = runCatching {
-        newPipeEngine.getChannel(channelUrl)
+    suspend fun getChannel(channelUrl: String, tabFilter: String = "Videos"): Result<ChannelItem> = runCatching {
+        newPipeEngine.getChannel(channelUrl, tabFilter = tabFilter)
     }
 
     // --- Dual-engine stream resolution (NewPipe <-> yt-dlp automatic fallback) ---

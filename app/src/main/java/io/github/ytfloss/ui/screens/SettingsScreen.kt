@@ -24,12 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,6 +55,7 @@ import io.github.ytfloss.data.model.DownloadEngine
 import io.github.ytfloss.data.model.SponsorAction
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.ThemeOption
+import io.github.ytfloss.data.model.VideoCodecPreference
 import io.github.ytfloss.data.preferences.UserSettings
 import io.github.ytfloss.ui.components.FlowFilterChipRow
 import io.github.ytfloss.ui.theme.colorSchemeFor
@@ -64,6 +68,8 @@ fun SettingsScreen(
     isUpdatingYtDlp: Boolean,
     latestRelease: ReleaseInfo? = null,
     isCheckingUpdate: Boolean = false,
+    updateDownloadProgress: Float? = null,
+    crashReportsCount: Int = 0,
     onBack: () -> Unit,
     onThemeSelected: (ThemeOption) -> Unit,
     onStartTabSelected: (String) -> Unit = {},
@@ -79,6 +85,8 @@ fun SettingsScreen(
     onDownloadEngineSelected: (DownloadEngine) -> Unit,
     onPreferredQualitySelected: (Int) -> Unit,
     onMobileQualitySelected: (Int) -> Unit = {},
+    onPreferredCodecSelected: (VideoCodecPreference) -> Unit = {},
+    onPreferredCaptionSelected: (String) -> Unit = {},
     onWifiOnlyDownloadsChanged: (Boolean) -> Unit = {},
     onEmbedSubsChanged: (Boolean) -> Unit,
     onDownloadEmbedThumbChanged: (Boolean) -> Unit = {},
@@ -105,6 +113,9 @@ fun SettingsScreen(
     onBlockedKeywordsSaved: (String) -> Unit = {},
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
+    onDownloadUpdate: (ReleaseInfo) -> Unit = {},
+    onOpenCrashReports: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     onImportNewPipeSubs: () -> Unit,
     onExportNewPipeSubs: () -> Unit,
     onImportFullBackup: () -> Unit = {},
@@ -222,6 +233,15 @@ fun SettingsScreen(
                         selectedChip = "${settings.mobileQualityHeight}p",
                         onChipSelected = { label -> label.removeSuffix("p").toIntOrNull()?.let(onMobileQualitySelected) },
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Preferred video codec", style = MaterialTheme.typography.titleSmall)
+                    FlowFilterChipRow(
+                        chips = VideoCodecPreference.entries.map { it.shortLabel },
+                        selectedChip = settings.preferredCodec.shortLabel,
+                        onChipSelected = { lbl ->
+                            VideoCodecPreference.entries.firstOrNull { it.shortLabel == lbl }?.let(onPreferredCodecSelected)
+                        },
+                    )
                     ToggleRow("Wi-Fi only downloads", settings.wifiOnlyDownloads, onWifiOnlyDownloadsChanged)
                 }
             }
@@ -242,6 +262,16 @@ fun SettingsScreen(
                         chips = listOf(5, 10, 15, 20, 30).map { "${it}s" },
                         selectedChip = "${settings.seekStepSeconds}s",
                         onChipSelected = { lbl -> lbl.removeSuffix("s").toIntOrNull()?.let(onSeekStepSelected) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Preferred captions language", style = MaterialTheme.typography.titleSmall)
+                    val captionOptions = listOf("" to "Off", "en" to "EN", "hi" to "HI", "es" to "ES", "fr" to "FR", "de" to "DE", "ja" to "JA")
+                    FlowFilterChipRow(
+                        chips = captionOptions.map { it.second },
+                        selectedChip = captionOptions.firstOrNull { it.first == settings.preferredCaptionLang.lowercase() }?.second ?: "Off",
+                        onChipSelected = { lbl ->
+                            captionOptions.firstOrNull { it.second == lbl }?.let { onPreferredCaptionSelected(it.first) }
+                        },
                     )
                     ToggleRow("Double-tap left/right to seek", settings.enableDoubleTapSeek, onDoubleTapSeekChanged)
                     ToggleRow("Swipe for brightness & volume", settings.enableSwipeGestures, onSwipeGesturesChanged)
@@ -394,10 +424,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Updates & About
+            // 7. Updates, Diagnostics & About
             item(key = "app_updates") {
-                SettingsSection(title = "App Updates & Open Source") {
-                    Text("Current version: v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+                SettingsSection(title = "App Updates, Diagnostics & About") {
+                    Text("Current version: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
                     if (latestRelease != null) {
                         Text(
                             text = if (latestRelease.isUpdateAvailable) "New release: ${latestRelease.tagName}" else "Up to date (${latestRelease.tagName})",
@@ -406,15 +436,57 @@ fun SettingsScreen(
                         )
                     }
                     ToggleRow("Check for updates on startup", settings.autoCheckUpdates, onAutoCheckUpdatesChanged)
+                    if (updateDownloadProgress != null) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { updateDownloadProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Downloading & verifying SHA-256… ${(updateDownloadProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onCheckUpdates, enabled = !isCheckingUpdate, modifier = Modifier.weight(1f)) {
-                            Text(if (isCheckingUpdate) "Checking…" else "Check Updates")
+                        Button(onClick = onCheckUpdates, enabled = !isCheckingUpdate && updateDownloadProgress == null, modifier = Modifier.weight(1f)) {
+                            Text(if (isCheckingUpdate) "Checking…" else "Check Updates", maxLines = 1)
                         }
                         if (latestRelease?.isUpdateAvailable == true) {
-                            OutlinedButton(
-                                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl))) } },
-                                modifier = Modifier.weight(1f),
-                            ) { Text("Download") }
+                            if (latestRelease.apkDownloadUrl != null && latestRelease.checksumsUrl != null) {
+                                Button(
+                                    onClick = { onDownloadUpdate(latestRelease) },
+                                    enabled = updateDownloadProgress == null,
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("Install", maxLines = 1) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl))) } },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("Download", maxLines = 1) }
+                            }
+                        }
+                    }
+                    if (latestRelease?.isUpdateAvailable == true && latestRelease.apkDownloadUrl != null) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl))) } },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("View Release Notes on GitHub") }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = onOpenCrashReports, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.BugReport, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (crashReportsCount > 0) "Crashes ($crashReportsCount)" else "Crashes", maxLines = 1)
+                        }
+                        OutlinedButton(onClick = onOpenAbout, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.Info, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("About", maxLines = 1)
                         }
                     }
                     Spacer(Modifier.height(10.dp))

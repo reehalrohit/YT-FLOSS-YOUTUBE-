@@ -17,10 +17,12 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.YtFlossApplication
 import io.github.ytfloss.data.community.DeArrowOverride
+import io.github.ytfloss.data.community.HomeFeedCache
 import io.github.ytfloss.data.community.LocalRecommendationEngine
 import io.github.ytfloss.data.community.LyricsResult
 import io.github.ytfloss.data.community.NewPipeSubscriptionCodec
@@ -41,11 +43,16 @@ import io.github.ytfloss.data.model.StreamDetails
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.SubtitleOption
 import io.github.ytfloss.data.model.ThemeOption
+import io.github.ytfloss.data.model.VideoCodecPreference
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.data.playback.PlaybackService
 import io.github.ytfloss.data.playback.SharedPlayerHolder
 import io.github.ytfloss.data.preferences.UserSettings
+import io.github.ytfloss.security.CrashReportEntry
+import io.github.ytfloss.security.CrashReporter
 import io.github.ytfloss.util.Formatters
+import java.io.File
+import org.schabi.newpipe.extractor.Page
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -77,8 +84,12 @@ data class SearchState(
     val results: List<VideoItem> = emptyList(),
     val suggestions: List<String> = emptyList(),
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val nextPage: Page? = null,
     val errorMessage: String? = null,
-)
+) {
+    val canLoadMore: Boolean get() = nextPage != null
+}
 
 /**
  * Isolated high-frequency playback progress state so ticking positionMs
@@ -126,6 +137,7 @@ data class MusicQueueState(
 
 data class ChannelState(
     val channel: ChannelItem? = null,
+    val selectedTab: String = "Videos",
     val isSubscribed: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -143,9 +155,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var suggestionJob: Job? = null
     private var playVideoJob: Job? = null
     private var channelLoadJob: Job? = null
+    private var channelSubJob: Job? = null
+    private var currentChannelUrl: String = ""
     private var lastWatchPositionSavedMs: Long = 0L
     private var lastAutoFallbackVideoId: String? = null
     private var triedAltManifestForVideoId: String? = null
+    private var lastHttpRefreshVideoId: String? = null
 
     val exoPlayer: ExoPlayer = SharedPlayerHolder.getOrCreate(application)
 
@@ -261,6 +276,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
+    private val _updateDownloadProgress = MutableStateFlow<Float?>(null)
+    val updateDownloadProgress: StateFlow<Float?> = _updateDownloadProgress.asStateFlow()
+
+    private val _pendingInstallApk = MutableStateFlow<File?>(null)
+    val pendingInstallApk: StateFlow<File?> = _pendingInstallApk.asStateFlow()
+
+    private val _pendingChannelUrl = MutableStateFlow<String?>(null)
+    val pendingChannelUrl: StateFlow<String?> = _pendingChannelUrl.asStateFlow()
+
+    private val _crashReports = MutableStateFlow<List<CrashReportEntry>>(emptyList())
+    val crashReports: StateFlow<List<CrashReportEntry>> = _crashReports.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -365,12 +392,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            // 2b. Expired googlevideo URL (HTTP 403/410) → re-resolve once bypassing cache and keep position
+            val httpCode = findInvalidResponseCode(error)
+            if (video != null && (httpCode == 403 || httpCode == 410) && lastHttpRefreshVideoId != video.id) {
+                lastHttpRefreshVideoId = video.id
+                val resumePos = if (isCurrentVideoLive()) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
+                _toastMessage.value = "Refreshing expired stream link…"
+                playVideo(
+                    video = video,
+                    expand = state.isExpanded || state.isMusicExpanded,
+                    audioOnly = state.isAudioMode,
+                    overrideEngine = details?.resolvedBy,
+                    bypassCache = true,
+                    overrideResumePositionMs = resumePos,
+                )
+                return
+            }
+
             // 3. Automatic yt-dlp retry if NewPipe's URL failed to play
             if (video != null &&
                 details?.resolvedBy == StreamEngine.NEWPIPE &&
                 lastAutoFallbackVideoId != video.id
             ) {
                 lastAutoFallbackVideoId = video.id
+                val resumePos = if (isCurrentVideoLive()) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
                 _toastMessage.value = "Retrying stream via yt-dlp…"
                 playVideo(
                     video = video,
@@ -378,6 +423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     audioOnly = state.isAudioMode,
                     overrideEngine = StreamEngine.YTDLP,
                     bypassCache = true,
+                    overrideResumePositionMs = resumePos,
                 )
                 return
             }
@@ -482,6 +528,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Check for unread local crash reports from a prior session
+        viewModelScope.launch(Dispatchers.IO) {
+            val reports = CrashReporter.listReports(app)
+            _crashReports.value = reports
+            val unread = CrashReporter.consumeUnreadCrashFlag(app)
+            if (!unread.isNullOrBlank()) {
+                _toastMessage.value = "Previous crash saved locally — view in Settings → Crash Reports"
+            }
+        }
+
+        // Stale-while-revalidate Home feed cache for instant cold starts
+        viewModelScope.launch(Dispatchers.IO) {
+            val cached = HomeFeedCache.load(app)
+            if (cached.isNotEmpty() && _homeState.value.items.isEmpty()) {
+                _homeState.update { it.copy(items = cached) }
+            }
+        }
+
         // Only load the Home feed eagerly on startup; Shorts and Music load lazily when opened
         loadHomeFeed("All")
 
@@ -491,6 +555,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 checkForUpdates(silent = true)
             }
         }
+    }
+
+    private fun findInvalidResponseCode(error: PlaybackException): Int? {
+        var cur: Throwable? = error.cause
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) {
+                return cur.responseCode
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
     }
 
     private fun isCurrentVideoLive(): Boolean {
@@ -519,6 +596,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val queryCat = if (category == "For You") "All" else category
             val result = repo.getHomeFeed(queryCat)
             result.onSuccess { rawList ->
+                if (category == "All" && rawList.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, rawList) }
+                }
                 val list = if (category == "For You") {
                     withContext(Dispatchers.Default) {
                         LocalRecommendationEngine.rankVideos(
@@ -649,17 +729,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repo.recordSearchQuery(trimmed)
             }
             _searchState.update {
-                it.copy(query = trimmed, filter = filter, suggestions = emptyList(), isLoading = true, errorMessage = null)
+                it.copy(
+                    query = trimmed,
+                    filter = filter,
+                    suggestions = emptyList(),
+                    isLoading = true,
+                    isLoadingMore = false,
+                    nextPage = null,
+                    errorMessage = null,
+                )
             }
-            val result = repo.search(
+            val result = repo.searchPaged(
                 query = trimmed,
                 shortsOnly = filter == "Shorts",
                 musicOnly = filter == "Music",
+                liveOnly = filter == "Live",
+                page = null,
             )
-            result.onSuccess { list ->
-                _searchState.update { it.copy(results = list, isLoading = false) }
+            result.onSuccess { paged ->
+                _searchState.update {
+                    it.copy(
+                        results = paged.items.distinctBy { v -> v.id },
+                        nextPage = paged.nextPage,
+                        isLoading = false,
+                    )
+                }
             }.onFailure { err ->
                 _searchState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Search failed") }
+            }
+        }
+    }
+
+    fun loadMoreSearchResults() {
+        val st = _searchState.value
+        val page = st.nextPage ?: return
+        if (st.isLoading || st.isLoadingMore || st.query.isBlank()) return
+        viewModelScope.launch {
+            _searchState.update { it.copy(isLoadingMore = true) }
+            val result = repo.searchPaged(
+                query = st.query,
+                shortsOnly = st.filter == "Shorts",
+                musicOnly = st.filter == "Music",
+                liveOnly = st.filter == "Live",
+                page = page,
+            )
+            result.onSuccess { paged ->
+                _searchState.update { cur ->
+                    cur.copy(
+                        results = (cur.results + paged.items).distinctBy { v -> v.id },
+                        nextPage = paged.nextPage,
+                        isLoadingMore = false,
+                    )
+                }
+            }.onFailure {
+                _searchState.update { it.copy(isLoadingMore = false) }
+                _toastMessage.value = "Could not load more results"
             }
         }
     }
@@ -681,13 +805,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         overrideEngine: StreamEngine? = null,
         queueTracks: List<VideoItem>? = null,
         bypassCache: Boolean = false,
+        overrideResumePositionMs: Long? = null,
     ) {
         // Persist previous video's position before switching
         persistCurrentWatchPositionIfNeeded(force = true)
         playVideoJob?.cancel()
-        if (overrideEngine == null) {
+        if (overrideEngine == null && !bypassCache) {
             lastAutoFallbackVideoId = null
             triedAltManifestForVideoId = null
+            lastHttpRefreshVideoId = null
         }
 
         startPlaybackService()
@@ -777,6 +903,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val (primaryUrl, pairedAudioUrl) = details.bestPlaybackSource(
                     preferredHeight = targetHeight,
                     audioOnly = audioOnly,
+                    preferredCodec = settings.value.preferredCodec,
                 )
                 if (primaryUrl.isNullOrBlank()) {
                     _playerState.update {
@@ -788,6 +915,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     return@onSuccess
                 }
+                val prefLang = settings.value.preferredCaptionLang.trim().lowercase()
+                val autoSubtitle = if (prefLang.isNotBlank() && details.subtitles.isNotEmpty()) {
+                    details.subtitles.firstOrNull { it.languageCode.lowercase() == prefLang }
+                        ?: details.subtitles.firstOrNull { it.languageCode.lowercase().startsWith(prefLang) }
+                } else null
                 val enrichedVideo = video.copy(
                     title = details.title.ifBlank { video.title },
                     channelName = details.channelName.ifBlank { video.channelName },
@@ -803,6 +935,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         details = details,
                         activeStreamUrl = primaryUrl,
                         activeAudioUrl = pairedAudioUrl,
+                        activeSubtitle = autoSubtitle,
                         isLoading = false,
                         errorMessage = null,
                         sponsorSegments = if (isLive) emptyList() else it.sponsorSegments,
@@ -810,11 +943,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 observePlayerFlags(enrichedVideo)
                 val durationMs = if (isLive) 0L else details.durationSeconds * 1000L
-                val resumeMs = if (!isLive && !audioOnly && settings.value.autoResumeEnabled &&
-                    savedPosMs > 5_000L && (durationMs <= 0L || savedPosMs < durationMs - 10_000L)
-                ) {
-                    savedPosMs
-                } else 0L
+                val resumeMs = when {
+                    isLive -> 0L
+                    overrideResumePositionMs != null -> overrideResumePositionMs.coerceAtLeast(0L)
+                    !audioOnly && settings.value.autoResumeEnabled &&
+                        savedPosMs > 5_000L && (durationMs <= 0L || savedPosMs < durationMs - 10_000L) -> savedPosMs
+                    else -> 0L
+                }
 
                 // Respect Wi-Fi/mobile quality cap for adaptive HLS/DASH live & VOD streams
                 SharedPlayerHolder.applyMaxVideoHeight(if (audioOnly) 0 else targetHeight)
@@ -823,13 +958,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     video = enrichedVideo,
                     videoOrAudioUrl = primaryUrl,
                     pairedAudioUrl = pairedAudioUrl,
-                    subtitle = null,
+                    subtitle = autoSubtitle,
                     isLive = isLive,
                     seekToMs = resumeMs,
                     hlsUrlHint = details.hlsUrl,
                     dashUrlHint = details.dashUrl,
                 )
-                if (resumeMs > 0L) {
+                if (overrideResumePositionMs == null && resumeMs > 0L) {
                     _toastMessage.value = "Resumed from ${Formatters.formatDuration(resumeMs / 1000L)}"
                 }
             }.onFailure { err ->
@@ -903,6 +1038,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isLive = isCurrentVideoLive()
         val pos = if (isLive) 0L else exoPlayer.currentPosition
         _playerState.update { it.copy(activeSubtitle = subtitle) }
+        viewModelScope.launch {
+            settingsRepo.setPreferredCaptionLang(subtitle?.languageCode.orEmpty())
+        }
         startExoPlayback(
             video = video,
             videoOrAudioUrl = url,
@@ -952,6 +1090,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val next = state.details?.relatedVideos?.firstOrNull() ?: return
         playVideo(next, expand = state.isExpanded)
+    }
+
+    fun switchCurrentVideoToAudio() {
+        val st = _playerState.value
+        val video = st.video ?: return
+        val cur = _queueState.value.items
+        val idx = cur.indexOfFirst { it.id == video.id }
+        if (idx >= 0) {
+            _queueState.update { it.copy(currentIndex = idx) }
+        } else {
+            _queueState.update { it.copy(items = cur + video, currentIndex = cur.size) }
+        }
+        _playerState.update {
+            it.copy(isAudioMode = true, isMusicExpanded = true, isExpanded = false)
+        }
+        if (st.lyrics == null && !st.isLoadingLyrics) {
+            loadLyricsForTrack(video)
+        }
+        _toastMessage.value = "Switched to audio mode"
     }
 
     fun expandPlayer() {
@@ -1131,20 +1288,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadChannel(channelUrl: String) {
-        viewModelScope.launch {
-            _channelState.value = ChannelState(isLoading = true)
-            launch {
-                repo.observeIsSubscribed(channelUrl).collect { sub ->
-                    _channelState.update { it.copy(isSubscribed = sub) }
-                }
-            }
-            repo.getChannel(channelUrl).onSuccess { ch ->
-                _channelState.update { it.copy(channel = ch, isLoading = false) }
-            }.onFailure { err ->
-                _channelState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Failed to load channel") }
+    fun loadChannel(channelUrl: String, tab: String = "Videos") {
+        currentChannelUrl = channelUrl
+        channelLoadJob?.cancel()
+        channelSubJob?.cancel()
+        _channelState.value = ChannelState(selectedTab = tab, isLoading = true)
+        channelSubJob = viewModelScope.launch {
+            repo.observeIsSubscribed(channelUrl).collect { sub ->
+                _channelState.update { it.copy(isSubscribed = sub) }
             }
         }
+        channelLoadJob = viewModelScope.launch {
+            repo.getChannel(channelUrl, tabFilter = tab).onSuccess { ch ->
+                _channelState.update { it.copy(channel = ch, selectedTab = tab, isLoading = false, errorMessage = null) }
+            }.onFailure { err ->
+                _channelState.update { it.copy(selectedTab = tab, isLoading = false, errorMessage = err.message ?: "Failed to load channel") }
+            }
+        }
+    }
+
+    fun selectChannelTab(tab: String) {
+        val url = currentChannelUrl.ifBlank { _channelState.value.channel?.url.orEmpty() }
+        if (url.isBlank() || _channelState.value.selectedTab == tab) return
+        loadChannel(url, tab = tab)
     }
 
     fun toggleSubscribeChannel() {
@@ -1199,6 +1365,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = "Download queued via ${if (engine == DownloadEngine.YTDLP) "yt-dlp" else "NewPipe"}"
     }
 
+    fun retryDownload(task: DownloadTask) {
+        val video = VideoItem(
+            id = task.videoId,
+            url = task.url,
+            title = task.title,
+            channelName = task.channelName,
+            thumbnailUrl = task.thumbnailUrl,
+        )
+        startDownload(
+            video = video,
+            mode = task.mode,
+            qualityLabel = task.qualityLabel,
+            engine = task.engine,
+            embedSubs = settings.value.embedSubtitles,
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    fun playLocalDownload(task: DownloadTask) {
+        val path = task.outputPath ?: return
+        val file = File(path)
+        if (!file.exists()) {
+            _toastMessage.value = "Downloaded file not found on device"
+            return
+        }
+        val audioOnly = task.mode == DownloadMode.AUDIO || Formatters.isAudioPath(path)
+        val localUri = Uri.fromFile(file).toString()
+        val video = VideoItem(
+            id = "local_${task.id}",
+            url = localUri,
+            title = task.title,
+            channelName = task.channelName.ifBlank { "Offline Download" },
+            thumbnailUrl = task.thumbnailUrl,
+            isMusic = audioOnly,
+        )
+        playVideoJob?.cancel()
+        startPlaybackService()
+        _playbackProgress.value = PlaybackProgress()
+        _playerState.value = PlayerState(
+            video = video,
+            activeStreamUrl = localUri,
+            isExpanded = !audioOnly,
+            isMusicExpanded = audioOnly,
+            isAudioMode = audioOnly,
+            isLoading = false,
+        )
+        startExoPlayback(
+            video = video,
+            videoOrAudioUrl = localUri,
+            pairedAudioUrl = null,
+            subtitle = null,
+            isLive = false,
+            seekToMs = 0L,
+            hlsUrlHint = null,
+            dashUrlHint = null,
+        )
+    }
+
     private fun isMeteredNetwork(): Boolean {
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         return runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
@@ -1208,18 +1432,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteDownload(taskId: String) = repo.deleteDownload(taskId)
 
     fun handleIncomingTextOrUrl(text: String) {
-        val id = Formatters.extractVideoId(text) ?: return
-        val url = "https://www.youtube.com/watch?v=$id"
-        playVideo(
-            VideoItem(
-                id = id,
-                url = url,
-                title = "Loading video…",
-                channelName = "",
-                thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
-            ),
-            expand = true,
-        )
+        val videoId = Formatters.extractVideoId(text)
+        if (videoId != null) {
+            val url = "https://www.youtube.com/watch?v=$videoId"
+            playVideo(
+                VideoItem(
+                    id = videoId,
+                    url = url,
+                    title = "Loading video…",
+                    channelName = "",
+                    thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                ),
+                expand = true,
+            )
+            return
+        }
+        val playlistId = Formatters.extractPlaylistId(text)
+        if (playlistId != null) {
+            val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
+            viewModelScope.launch {
+                _toastMessage.value = "Loading playlist…"
+                repo.getPlaylistVideos(playlistUrl)
+                    .onSuccess { (title, items) ->
+                        if (items.isEmpty()) {
+                            _toastMessage.value = "Playlist is empty"
+                        } else {
+                            _toastMessage.value = "Queued ${items.size} items from \"$title\""
+                            playVideo(items.first(), expand = true, audioOnly = false, queueTracks = items)
+                        }
+                    }
+                    .onFailure { err ->
+                        _toastMessage.value = "Playlist load failed: ${err.message}"
+                    }
+            }
+            return
+        }
+        val channelUrl = Formatters.extractChannelUrl(text)
+        if (channelUrl != null) {
+            _pendingChannelUrl.value = channelUrl
+        }
+    }
+
+    fun consumePendingChannelUrl() {
+        _pendingChannelUrl.value = null
     }
 
     suspend fun resolveDirectShortUrl(video: VideoItem): String? {
@@ -1300,12 +1555,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- GitHub Release Update Checker ---
+    // --- GitHub Release Update Checker (with SHA-256 Verified Download) ---
 
     fun checkForUpdates(silent: Boolean = false) {
         viewModelScope.launch {
             _isCheckingUpdate.value = true
-            updateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            val preferredAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+            updateChecker.checkLatestRelease(BuildConfig.VERSION_NAME, preferredAbi = preferredAbi)
                 .onSuccess { info ->
                     _latestRelease.value = info
                     if (!silent) {
@@ -1320,6 +1576,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!silent) _toastMessage.value = "Update check failed: ${err.message}"
                 }
             _isCheckingUpdate.value = false
+        }
+    }
+
+    fun downloadAndInstallUpdate(info: ReleaseInfo) {
+        if (_updateDownloadProgress.value != null) return
+        val fileName = info.apkDownloadUrl?.substringAfterLast('/')
+            ?.takeIf { it.endsWith(".apk") }
+            ?: "yt-floss-update.apk"
+        val destFile = File(app.cacheDir, "updates/$fileName")
+        viewModelScope.launch {
+            _updateDownloadProgress.value = 0f
+            _toastMessage.value = "Downloading & verifying update…"
+            val res = updateChecker.downloadAndVerifyApk(
+                info = info,
+                destFile = destFile,
+                onProgress = { pct -> _updateDownloadProgress.value = pct },
+            )
+            _updateDownloadProgress.value = null
+            res.onSuccess { verifiedApk ->
+                _toastMessage.value = "SHA-256 verified! Opening installer…"
+                _pendingInstallApk.value = verifiedApk
+            }.onFailure { err ->
+                _toastMessage.value = "Update failed: ${err.message}"
+            }
+        }
+    }
+
+    fun consumePendingInstallApk() {
+        _pendingInstallApk.value = null
+    }
+
+    // --- Local Crash Reports ---
+
+    fun refreshCrashReports() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _crashReports.value = CrashReporter.listReports(app)
+        }
+    }
+
+    fun deleteCrashReport(fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            CrashReporter.deleteReport(app, fileName)
+            _crashReports.value = CrashReporter.listReports(app)
+        }
+    }
+
+    fun clearCrashReports() {
+        viewModelScope.launch(Dispatchers.IO) {
+            CrashReporter.clearAll(app)
+            _crashReports.value = emptyList()
+            _toastMessage.value = "Crash reports cleared"
         }
     }
 
@@ -1365,11 +1672,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDownloadEngine(engine: DownloadEngine) = viewModelScope.launch { settingsRepo.setDownloadEngine(engine) }
     fun setPreferredQuality(height: Int) = viewModelScope.launch { settingsRepo.setPreferredQuality(height) }
     fun setMobileQuality(height: Int) = viewModelScope.launch { settingsRepo.setMobileQuality(height) }
+    fun setPreferredCodec(codec: VideoCodecPreference) = viewModelScope.launch { settingsRepo.setPreferredCodec(codec) }
+    fun setPreferredCaptionLang(lang: String) = viewModelScope.launch { settingsRepo.setPreferredCaptionLang(lang) }
     fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { settingsRepo.setWifiOnlyDownloads(enabled) }
     fun setEmbedSubtitles(enabled: Boolean) = viewModelScope.launch { settingsRepo.setEmbedSubtitles(enabled) }
     fun setDownloadEmbedThumbnail(enabled: Boolean) = viewModelScope.launch { settingsRepo.setDownloadEmbedThumbnail(enabled) }
     fun setDownloadIncludeChannel(enabled: Boolean) = viewModelScope.launch { settingsRepo.setDownloadIncludeChannel(enabled) }
-    fun setYtDlpCustomArgs(args: String) = viewModelScope.launch { settingsRepo.setYtDlpCustomArgs(args) }
+    fun setYtDlpCustomArgs(args: String) = viewModelScope.launch {
+        val (safe, blocked) = UserControlHelpers.sanitizeCustomArgs(args)
+        settingsRepo.setYtDlpCustomArgs(safe.joinToString(" "))
+        _toastMessage.value = if (blocked.isNotEmpty()) {
+            "Saved (removed unsafe flags: ${blocked.distinct().joinToString(", ")})"
+        } else {
+            "Custom yt-dlp flags saved"
+        }
+    }
 
     fun setBackgroundPlayback(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBackgroundPlayback(enabled) }
     fun setAutoPlayNext(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoPlayNext(enabled) }
@@ -1419,6 +1736,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllCaches() {
         viewModelScope.launch(Dispatchers.IO) {
             repo.clearStreamCache()
+            HomeFeedCache.clear(app)
             communityApis.clearCaches()
             lrclibClient.clearCache()
             _deArrowOverrides.value = emptyMap()

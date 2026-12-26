@@ -12,6 +12,7 @@ import io.github.ytfloss.util.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
@@ -20,6 +21,7 @@ import org.schabi.newpipe.extractor.comments.CommentsInfo
 import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -29,6 +31,11 @@ import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.SubtitlesStream
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
+
+data class PagedVideoResult(
+    val items: List<VideoItem>,
+    val nextPage: Page? = null,
+)
 
 class NewPipeEngine {
     private val youtubeService get() = ServiceList.YouTube
@@ -59,6 +66,9 @@ class NewPipeEngine {
 
     suspend fun getTrendingFeed(categoryQuery: String? = null): List<VideoItem> = withContext(Dispatchers.IO) {
         ensureInitialized()
+        if (categoryQuery.equals("Live", ignoreCase = true)) {
+            return@withContext search("live", liveOnly = true)
+        }
         if (!categoryQuery.isNullOrBlank() && !categoryQuery.equals("All", ignoreCase = true)) {
             return@withContext search(categoryQuery)
         }
@@ -82,28 +92,61 @@ class NewPipeEngine {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun search(query: String, shortsOnly: Boolean = false, musicOnly: Boolean = false): List<VideoItem> =
-        withContext(Dispatchers.IO) {
-            ensureInitialized()
-            val adjustedQuery = when {
-                shortsOnly -> "$query #shorts"
-                musicOnly -> "$query music"
-                else -> query
-            }
-            val filter = when {
-                musicOnly -> listOf("music_songs")
-                else -> listOf("videos")
-            }
-            val info = runCatching {
-                val handler = youtubeService.searchQHFactory.fromQuery(adjustedQuery, filter, "")
-                SearchInfo.getInfo(youtubeService, handler)
-            }.getOrElse {
-                SearchInfo.getInfo(youtubeService, youtubeService.searchQHFactory.fromQuery(adjustedQuery))
-            }
-            info.relatedItems
+    suspend fun search(
+        query: String,
+        shortsOnly: Boolean = false,
+        musicOnly: Boolean = false,
+        liveOnly: Boolean = false,
+    ): List<VideoItem> = searchPaged(query, shortsOnly, musicOnly, liveOnly, null).items
+
+    suspend fun searchPaged(
+        query: String,
+        shortsOnly: Boolean = false,
+        musicOnly: Boolean = false,
+        liveOnly: Boolean = false,
+        page: Page? = null,
+    ): PagedVideoResult = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val adjustedQuery = when {
+            shortsOnly -> "$query #shorts"
+            musicOnly -> "$query music"
+            liveOnly && !query.contains("live", ignoreCase = true) -> "$query live"
+            else -> query
+        }
+        val filter = when {
+            musicOnly -> listOf("music_songs")
+            else -> listOf("videos")
+        }
+        val handler = runCatching {
+            youtubeService.searchQHFactory.fromQuery(adjustedQuery, filter, "")
+        }.getOrElse {
+            youtubeService.searchQHFactory.fromQuery(adjustedQuery)
+        }
+        if (page == null) {
+            val info = SearchInfo.getInfo(youtubeService, handler)
+            val items = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
                 .map { it.toVideoItem(forceShort = shortsOnly, forceMusic = musicOnly) }
+                .let { list -> if (liveOnly) list.filter { it.isLive }.ifEmpty { list } else list }
+            PagedVideoResult(items = items, nextPage = info.nextPage)
+        } else {
+            val more = SearchInfo.getMoreItems(youtubeService, handler, page)
+            val items = more.items
+                .filterIsInstance<StreamInfoItem>()
+                .map { it.toVideoItem(forceShort = shortsOnly, forceMusic = musicOnly) }
+                .let { list -> if (liveOnly) list.filter { it.isLive }.ifEmpty { list } else list }
+            PagedVideoResult(items = items, nextPage = more.nextPage)
         }
+    }
+
+    suspend fun getPlaylistVideos(playlistUrl: String): Pair<String, List<VideoItem>> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val info = PlaylistInfo.getInfo(youtubeService, playlistUrl)
+        val videos = info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .map { it.toVideoItem() }
+        info.name.orEmpty().ifBlank { "Playlist" } to videos
+    }
 
     suspend fun getStreamDetails(url: String): StreamDetails = withContext(Dispatchers.IO) {
         ensureInitialized()
@@ -183,17 +226,25 @@ class NewPipeEngine {
             }
     }
 
-    suspend fun getChannel(channelUrl: String): ChannelItem = withContext(Dispatchers.IO) {
+    suspend fun getChannel(channelUrl: String, tabFilter: String = "Videos"): ChannelItem = withContext(Dispatchers.IO) {
         ensureInitialized()
         val info = ChannelInfo.getInfo(youtubeService, channelUrl)
-        val videosTab = info.tabs.firstOrNull { tab ->
-            tab.contentFilters.any { it.equals(ChannelTabs.VIDEOS, ignoreCase = true) }
+        val targetFilter = when (tabFilter.lowercase(Locale.ROOT)) {
+            "shorts" -> ChannelTabs.SHORTS
+            "live", "livestreams" -> ChannelTabs.LIVESTREAMS
+            "playlists" -> ChannelTabs.PLAYLISTS
+            else -> ChannelTabs.VIDEOS
+        }
+        val chosenTab = info.tabs.firstOrNull { tab ->
+            tab.contentFilters.any { it.equals(targetFilter, ignoreCase = true) }
         } ?: info.tabs.firstOrNull()
 
-        val videos = if (videosTab != null) {
+        val videos = if (chosenTab != null) {
             runCatching {
-                val tabInfo = ChannelTabInfo.getInfo(youtubeService, videosTab)
-                tabInfo.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
+                val tabInfo = ChannelTabInfo.getInfo(youtubeService, chosenTab)
+                tabInfo.relatedItems.filterIsInstance<StreamInfoItem>().map {
+                    it.toVideoItem(forceShort = targetFilter == ChannelTabs.SHORTS)
+                }
             }.getOrDefault(emptyList())
         } else {
             emptyList()
@@ -259,6 +310,7 @@ class NewPipeEngine {
             sourceEngine = StreamEngine.NEWPIPE,
             isHls = isHls,
             isDash = isDash,
+            codec = codec.orEmpty(),
         )
     }
 

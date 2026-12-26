@@ -66,6 +66,13 @@ data class ChannelItem(
     val videos: List<VideoItem> = emptyList(),
 )
 
+enum class VideoCodecPreference(val label: String, val shortLabel: String) {
+    AUTO("Auto (Best Available)", "Auto"),
+    AVC("H.264 / AVC (Compatibility)", "H.264"),
+    VP9("VP9 (Balanced)", "VP9"),
+    AV1("AV1 (Data Saver)", "AV1"),
+}
+
 data class StreamOption(
     val url: String,
     val qualityLabel: String,
@@ -78,6 +85,7 @@ data class StreamOption(
     val sourceEngine: StreamEngine = StreamEngine.NEWPIPE,
     val isHls: Boolean = false,
     val isDash: Boolean = false,
+    val codec: String = "",
 )
 
 data class ChapterItem(
@@ -161,6 +169,7 @@ data class StreamDetails(
     fun bestPlaybackSource(
         preferredHeight: Int = 720,
         audioOnly: Boolean = false,
+        preferredCodec: VideoCodecPreference = VideoCodecPreference.AUTO,
     ): Pair<String?, String?> {
         // Live streams must use HLS/DASH manifests; progressive segment merging breaks live playback.
         if (isLive) {
@@ -197,18 +206,24 @@ data class StreamDetails(
         }
 
         val bestAudio = progressiveAudio.maxByOrNull { it.bitrateKbps }
-        // Prefer adaptive video-only + best audio when height > best muxed
+        // Prefer adaptive video-only + best audio when height > best muxed or preferred codec matches
         val bestMuxed = progressiveVideo
             .filter { !it.isVideoOnly && it.height in 1..preferredHeight }
-            .maxByOrNull { it.height }
+            .maxWithOrNull(compareBy<StreamOption> { it.height }.thenBy { codecRank(it, preferredCodec) })
             ?: progressiveVideo.filter { !it.isVideoOnly }.maxByOrNull { it.height }
 
         val bestVideoOnly = progressiveVideo
             .filter { it.isVideoOnly && it.height in 1..preferredHeight }
-            .maxByOrNull { it.height }
+            .maxWithOrNull(compareBy<StreamOption> { it.height }.thenBy { codecRank(it, preferredCodec) })
+
+        val preferCodecOverMuxed = preferredCodec != VideoCodecPreference.AUTO &&
+            bestVideoOnly != null &&
+            bestMuxed != null &&
+            bestVideoOnly.height == bestMuxed.height &&
+            codecRank(bestVideoOnly, preferredCodec) > codecRank(bestMuxed, preferredCodec)
 
         if (bestVideoOnly != null && bestAudio != null &&
-            (bestMuxed == null || bestVideoOnly.height > bestMuxed.height)
+            (bestMuxed == null || bestVideoOnly.height > bestMuxed.height || preferCodecOverMuxed)
         ) {
             return bestVideoOnly.url to bestAudio.url
         }
@@ -219,6 +234,18 @@ data class StreamDetails(
             ?: videoStreams.firstOrNull()?.url
             ?: bestAudio?.url
         return fallbackUrl to null
+    }
+
+    private fun codecRank(option: StreamOption, preferred: VideoCodecPreference): Int {
+        if (preferred == VideoCodecPreference.AUTO) return 0
+        val c = option.codec.lowercase()
+        val f = option.format.lowercase()
+        return when (preferred) {
+            VideoCodecPreference.AVC -> if (c.contains("avc") || c.contains("h264") || f == "mp4") 2 else 0
+            VideoCodecPreference.VP9 -> if (c.contains("vp9") || c.contains("vp09") || f == "webm") 2 else 0
+            VideoCodecPreference.AV1 -> if (c.contains("av01") || c.contains("av1")) 2 else 0
+            VideoCodecPreference.AUTO -> 0
+        }
     }
 
     fun bestStreamUrl(preferredHeight: Int = 720, audioOnly: Boolean = false): String? =

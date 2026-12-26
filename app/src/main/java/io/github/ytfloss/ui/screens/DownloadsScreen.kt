@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +53,8 @@ fun DownloadsScreen(
     onBack: () -> Unit,
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onRetry: (DownloadTask) -> Unit = {},
+    onPlayLocal: (DownloadTask) -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -135,7 +139,15 @@ fun DownloadsScreen(
                                         Icon(Icons.Outlined.Close, contentDescription = "Cancel")
                                     }
                                 } else {
+                                    if (task.status == DownloadStatus.FAILED || task.status == DownloadStatus.CANCELLED) {
+                                        IconButton(onClick = { onRetry(task) }) {
+                                            Icon(Icons.Outlined.Refresh, contentDescription = "Retry download")
+                                        }
+                                    }
                                     if (task.status == DownloadStatus.COMPLETED && !task.outputPath.isNullOrBlank()) {
+                                        IconButton(onClick = { onPlayLocal(task) }) {
+                                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Play in YT Floss")
+                                        }
                                         IconButton(onClick = {
                                             val file = File(task.outputPath)
                                             if (file.exists()) {
@@ -144,9 +156,7 @@ fun DownloadsScreen(
                                                     "${context.packageName}.fileprovider",
                                                     file,
                                                 )
-                                                val mime = if (task.outputPath.endsWith(".mp3") || task.outputPath.endsWith(".m4a")) {
-                                                    "audio/*"
-                                                } else "video/*"
+                                                val mime = Formatters.mimeTypeForPath(task.outputPath)
                                                 val openIntent = Intent(Intent.ACTION_VIEW).apply {
                                                     setDataAndType(uri, mime)
                                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -154,7 +164,7 @@ fun DownloadsScreen(
                                                 runCatching { context.startActivity(openIntent) }
                                             }
                                         }) {
-                                            Icon(Icons.Outlined.FolderOpen, contentDescription = "Open file")
+                                            Icon(Icons.Outlined.FolderOpen, contentDescription = "Open externally")
                                         }
                                     }
                                     IconButton(onClick = { onDelete(task.id) }) {

@@ -37,6 +37,7 @@ import io.github.ytfloss.data.model.ChannelItem
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.ui.components.ChannelAvatar
 import io.github.ytfloss.ui.components.EmptyStatePanel
+import io.github.ytfloss.ui.components.FlowFilterChipRow
 import io.github.ytfloss.ui.components.VideoFeedCard
 import io.github.ytfloss.util.Formatters
 
@@ -52,6 +53,8 @@ fun ChannelScreen(
     onVideoClick: (VideoItem) -> Unit,
     onWatchLaterClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
+    selectedTab: String = "Videos",
+    onTabSelected: (String) -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -170,13 +173,30 @@ fun ChannelScreen(
                         }
                     }
 
-                    items(uniqueChannelVideos, key = { it.id }) { video ->
-                        VideoFeedCard(
-                            video = video,
-                            onClick = { onVideoClick(video) },
-                            onWatchLaterClick = { onWatchLaterClick(video) },
-                            onDownloadClick = { onDownloadClick(video) },
+                    item(key = "channel_tabs") {
+                        FlowFilterChipRow(
+                            chips = listOf("Videos", "Shorts", "Live", "Playlists"),
+                            selectedChip = selectedTab,
+                            onChipSelected = onTabSelected,
                         )
+                    }
+
+                    if (uniqueChannelVideos.isEmpty()) {
+                        item(key = "empty_tab") {
+                            EmptyStatePanel(
+                                title = "No items in $selectedTab",
+                                subtitle = "Try switching to another tab above.",
+                            )
+                        }
+                    } else {
+                        items(uniqueChannelVideos, key = { it.id }) { video ->
+                            VideoFeedCard(
+                                video = video,
+                                onClick = { onVideoClick(video) },
+                                onWatchLaterClick = { onWatchLaterClick(video) },
+                                onDownloadClick = { onDownloadClick(video) },
+                            )
+                        }
                     }
                 }
             }

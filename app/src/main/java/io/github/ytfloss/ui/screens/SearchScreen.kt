@@ -71,6 +71,9 @@ fun SearchScreen(
     onBack: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
+    canLoadMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
 ) {
     var localQuery by remember(query) { mutableStateOf(query) }
     val detectedId = Formatters.extractVideoId(localQuery)
@@ -122,7 +125,7 @@ fun SearchScreen(
         }
 
         FlowFilterChipRow(
-            chips = listOf("Videos", "Shorts", "Music"),
+            chips = listOf("Videos", "Live", "Shorts", "Music"),
             selectedChip = selectedFilter,
             onChipSelected = {
                 onFilterChange(it)
@@ -249,6 +252,24 @@ fun SearchScreen(
                 LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(uniqueResults, key = { it.id }) { video ->
                         CompactVideoRow(video = video, onClick = { onVideoClick(video) }, onDownloadClick = { onDownloadClick(video) })
+                    }
+                    if (canLoadMore || isLoadingMore) {
+                        item(key = "load_more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isLoadingMore) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                } else {
+                                    OutlinedButton(onClick = onLoadMore) {
+                                        Text("Load more results")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

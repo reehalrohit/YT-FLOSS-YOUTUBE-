@@ -51,7 +51,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 
 - **Minimum requirement:** Android 7.0 (API 24) or higher.
 - Every release includes `checksums.txt` with SHA-256 hashes for all APKs.
-- Releases are signed with V1, V2, and V3 APK Signature Schemes for seamless in-place updates.
+- Releases are signed with **V2 + V3 APK Signature Schemes** (Android 7.0+) for verified, seamless in-place updates.
 
 ---
 
@@ -60,30 +60,36 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 ### Interface & Themes
 - Minimalist **AMOLED-first UI** built with Jetpack Compose and Material 3, inspired by [Flow-Tube/Flow](https://github.com/Flow-Tube/Flow).
 - **7 selectable themes:** OLED Black *(default)*, Dark Slate, Ocean Blue, Crimson Dark, Forest Night, Sunset Ember, and Clean Light.
-- **5-tab navigation** (`Home`, `Shorts`, `Music`, `Subs`, `Library`) with rounded capsule active indicators and a **persistent floating mini-player**.
-- Full-width rounded video cards, bordered pill filter chips, horizontal **Continue Watching** shelf, quick-access circular subscription avatars, vertical-paging Shorts feed, Music Hub, and Library overview.
+- **5-tab navigation** (`Home`, `Shorts`, `Music`, `Subs`, `Library`) with rounded capsule active indicators, **stale-while-revalidate Home cache** for instant cold starts, and a **persistent floating mini-player**.
+- Full-width rounded video cards, bordered pill filter chips (including **Live**), horizontal **Continue Watching** shelf, quick-access circular subscription avatars, channel tabs (`Videos`, `Shorts`, `Live`, `Playlists`), paged search with Load More, vertical-paging Shorts feed with next-Short prefetch, Music Hub, and Library overview.
 - Adaptive launcher icon with **Android 13+ monochrome themed icon** support.
 
 ### Dual Streaming Engine (NewPipe + yt-dlp)
 - **Auto mode *(default)*:** resolves streams fast with **NewPipeExtractor (`v0.26.5`)** and automatically falls back to **yt-dlp (`youtubedl-android 0.18.1`)** if extraction fails.
-- Switch engines manually (`Auto`, `NewPipe`, `yt-dlp`) anytime in **Settings** or directly inside the video player bar.
-- **AndroidX Media3 (ExoPlayer)** playback with resolution selector, playback speed (`0.5x–2.0x`), **Picture-in-Picture (PiP)**, background audio playback (`MediaSessionService`), video chapters, comments modal sheet, and auto-play next.
+- **Live streaming (HLS & DASH):** adaptive manifest MIME detection, `LIVE` / `GO LIVE` edge recovery, and automatic HLS/DASH + HTTP `403`/`410` stream link refresh without losing playback position.
+- **AndroidX Media3 (ExoPlayer)** playback with resolution selector, **preferred codec** (`Auto` / `H.264` / `VP9` / `AV1`), **remembered captions language**, playback speed (`0.5x–2.0x`), cumulative double-tap seek, fullscreen notch/cutout padding, **seamless Video → Audio handoff**, **Auto-PiP with Play/Pause/+10s remote actions**, background audio playback (`MediaSessionService`), video chapters, comments modal sheet, and auto-play next.
 
 ### Dual Download Engine (yt-dlp + FFmpeg / NewPipe Direct)
-- **yt-dlp + FFmpeg:** adaptive high-resolution video merging (up to `2160p`), `M4A` / `MP3 320k` audio extraction, and optional embedded English subtitles.
+- **yt-dlp + FFmpeg:** adaptive high-resolution video merging (up to `2160p`), `M4A` / `MP3 320k` audio extraction, and optional embedded English subtitles & thumbnails.
 - **NewPipe Direct:** lightweight HTTP download for direct muxed/audio streams without spawning Python.
-- Dedicated **Downloads** queue with live progress bars, ETA, engine badge pills, cancel/remove controls, and an in-app **yt-dlp binary updater**.
+- Dedicated **Downloads** queue with live progress bars, ETA, engine badge pills, notification **Cancel** action, **Retry**, **in-app offline playback**, MediaScanner indexing, and an in-app **yt-dlp binary updater**.
+- Dangerous custom `yt-dlp` CLI flags (like `--exec`, `--config-location`, `--cookies`, `--output`) are automatically stripped with a warning.
 
 ### Community Enhancements
-- **SponsorBlock:** automatically skips sponsors, self-promos, intros, outros, interaction reminders, previews, and non-music sections with a toast alert and active segment pill.
+- **SponsorBlock:** automatically skips or prompts on sponsors, self-promos, intros, outros, interaction reminders, previews, and non-music sections with a toast alert and active segment pill.
 - **Return YouTube Dislike (RYD):** displays community dislike counts inside the split `Like | Dislike` pill.
 - **DeArrow:** optional non-clickbait titles and thumbnail frame replacements *(off by default; toggle in Settings)*.
 
-### Privacy & Local Library
+### Security, Privacy & Diagnostics
 - **No Google account, no ads, no analytics, no telemetry.**
-- All user data is stored locally in **Room**: watch history, resume positions, subscriptions, **custom playlists** (create, add/remove videos, delete), Watch Later, Liked videos, Liked music, Saved Shorts, and download queue.
-- **NewPipe subscription backups:** import and export standard NewPipe JSON subscription files directly from **Settings**.
-- Paste any `youtube.com`, `youtu.be`, `shorts`, or `music.youtube.com` link into Search—or share it straight to **YT Floss**—to stream or download immediately.
+- **HTTPS enforced** globally via `network_security_config.xml` and URL sanitization (loopback `localhost` preserved for local SponsorBlock).
+- **Release APK signing verification** hard-blocks tampered or re-signed unofficial APKs.
+- **Optional `FLAG_SECURE` toggle** in Settings to block screenshots and hide the app preview in Recents.
+- **Verified in-app updates:** downloads the matching ABI APK from GitHub Releases and verifies its SHA-256 hash against `checksums.txt` before opening the installer.
+- **Local-only Crash Reports:** records uncaught exceptions on-device (latest 15 logs) with expandable stack traces, Copy, Share, Delete, and optional GitHub Issue reporting — zero automatic uploads.
+- **About YT Floss screen:** displays version info, GPLv3 license, signing certificate SHA-256 fingerprint, quick links, privacy pledge, and open-source credits.
+- All user data is stored locally in **Room** (with explicit non-destructive migrations): watch history, resume positions, subscriptions, **custom playlists**, Watch Later, Liked videos, Liked music, Saved Shorts, search history, and download queue.
+- **Deep-link support:** paste or share any YouTube video, playlist, or channel URL straight to **YT Floss**.
 
 ---
 
@@ -94,7 +100,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 | **UI & Navigation** | Kotlin, Jetpack Compose, Material 3, Coil, AndroidX SplashScreen |
 | **Media Playback** | AndroidX Media3 (ExoPlayer, HLS, DASH, OkHttp DataSource, MediaSessionService) |
 | **Extraction & Downloads** | [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) `v0.26.5` · [youtubedl-android](https://github.com/yausername/youtubedl-android) `0.18.1` (`library` + `ffmpeg`) |
-| **Community APIs** | [SponsorBlock](https://sponsor.ajay.app/) · [Return YouTube Dislike](https://returnyoutubedislike.com/) · [DeArrow](https://dearrow.ajay.app/) |
+| **Community APIs** | [SponsorBlock](https://sponsor.ajay.app/) · [Return YouTube Dislike](https://returnyoutubedislike.com/) · [DeArrow](https://dearrow.ajay.app/) · [LRCLIB](https://lrclib.net/) |
 | **Persistence** | Room (`2.6.1`) · DataStore Preferences (`1.1.1`) · `kotlinx.serialization` |
 | **CI/CD** | GitHub Actions (`android.yml` CI + `release.yml` signed tag releases) |
 
@@ -148,8 +154,8 @@ sha256sum -c checksums.txt --ignore-missing
 Push a `v*` tag (or trigger the **Release Signed APKs** workflow manually via `workflow_dispatch`):
 
 ```bash
-git tag -a v0.2.0 -m "YT Floss v0.2.0"
-git push origin v0.2.0
+git tag -a v0.3.5 -m "YT Floss v0.3.5"
+git push origin v0.3.5
 ```
 
 GitHub Actions automatically runs unit tests, builds minified signed ABI-split + universal APKs, generates `checksums.txt`, and publishes the release.
@@ -162,21 +168,23 @@ GitHub Actions automatically runs unit tests, builds minified signed ABI-split +
 assets/
 └── logo.png                         # App logo & README banner
 app/src/main/java/io/github/ytfloss/
-├── MainActivity.kt                  # Edge-to-edge host, PiP, URL intents, SAF import/export, app shell
-├── YtFlossApplication.kt            # Dependency wiring & notification channels
+├── MainActivity.kt                  # Edge-to-edge host, Auto-PiP + RemoteActions, URL intents, SAF backup, verified APK install
+├── YtFlossApplication.kt            # Dependency wiring, CrashReporter, Coil ImageLoader, saved region init
+├── security/                        # SignatureVerifier (hard-block cert check) & CrashReporter (local-only logs)
 ├── data/
-│   ├── community/                   # SponsorBlock, RYD, DeArrow APIs & NewPipe JSON codec
-│   ├── db/                          # Room entities, DAOs, AppDatabase
+│   ├── community/                   # SponsorBlock, RYD, DeArrow, LRCLIB, HomeFeedCache, UpdateChecker, Backup codecs
+│   ├── db/                          # Room entities, DAOs, AppDatabase (MIGRATION_1_2)
+│   ├── download/                    # DownloadWorker (notification cancel + MediaScanner) & DownloadCancelReceiver
 │   ├── extractor/                   # OkHttpNewPipeDownloader, NewPipeEngine, YtDlpEngine, MediaRepository
-│   ├── model/                       # Domain models & theme/engine enums
-│   ├── playback/                    # Media3 PlaybackService
+│   ├── model/                       # Domain models, codec/theme/engine enums, UserControlHelpers
+│   ├── playback/                    # Media3 PlaybackService & SharedPlayerHolder
 │   └── preferences/                 # DataStore SettingsRepository
 ├── ui/
 │   ├── components/                  # Brand bar, filter chips, video cards, bottom nav, mini-player, DownloadSheet
-│   ├── screens/                     # Home, Shorts, Music, Subs, Library, Playlists, Player, Search, Downloads, Channel, BucketList, Settings
+│   ├── screens/                     # Home, Shorts, Music, Subs, Library, Playlists, Player, Search, Downloads, Channel, BucketList, Settings, CrashReports, About
 │   ├── theme/                       # 7 Material 3 themes (OLED Black default)
 │   └── viewmodel/                   # MainViewModel
-└── util/                            # Formatters & YouTube URL parser
+└── util/                            # Formatters, MIME detection & YouTube URL parsers
 ```
 
 ---
@@ -184,5 +192,5 @@ app/src/main/java/io/github/ytfloss/
 ## Acknowledgments & License
 
 - UI design inspired by [Flow-Tube/Flow](https://github.com/Flow-Tube/Flow).
-- Built on [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [youtubedl-android](https://github.com/yausername/youtubedl-android), FFmpeg, AndroidX Media3, SponsorBlock, Return YouTube Dislike, and DeArrow.
+- Built on [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [youtubedl-android](https://github.com/yausername/youtubedl-android), FFmpeg, AndroidX Media3, SponsorBlock, Return YouTube Dislike, DeArrow, and LRCLIB.
 - Licensed under the **GNU General Public License v3.0 (GPL-3.0)**.

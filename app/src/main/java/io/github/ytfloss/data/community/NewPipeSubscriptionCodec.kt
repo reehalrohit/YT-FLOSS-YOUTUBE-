@@ -47,8 +47,8 @@ object NewPipeSubscriptionCodec {
 
     fun exportToJson(subscriptions: List<SubscriptionEntity>): String {
         val root: JsonObject = buildJsonObject {
-            put("app_version", JsonPrimitive("yt-floss-0.1.0"))
-            put("app_version_int", JsonPrimitive(1))
+            put("app_version", JsonPrimitive("yt-floss-${io.github.ytfloss.BuildConfig.VERSION_NAME}"))
+            put("app_version_int", JsonPrimitive(io.github.ytfloss.BuildConfig.VERSION_CODE))
             put(
                 "subscriptions",
                 buildJsonArray {

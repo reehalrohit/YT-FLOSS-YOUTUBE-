@@ -27,12 +27,34 @@ object UserControlHelpers {
         }
     }
 
+    private val BLOCKED_YTDLP_FLAGS = setOf(
+        "--exec",
+        "--exec-before-download",
+        "--config-location",
+        "--config-locations",
+        "--plugin-dirs",
+        "--batch-file",
+        "-a",
+        "--load-info-json",
+        "--cookies",
+        "--cookies-from-browser",
+        "--paths",
+        "-p",
+        "--output",
+        "-o",
+        "--write-pages",
+        "--print-to-file",
+    )
+
     /**
-     * Splits user-entered yt-dlp CLI arguments safely (handling simple quoted strings).
+     * Splits user-entered yt-dlp CLI arguments safely (handling simple quoted strings)
+     * and strips dangerous flags that could execute commands or read arbitrary files.
      */
-    fun parseCustomArgs(rawArgs: String): List<String> {
-        if (rawArgs.isBlank()) return emptyList()
-        val result = mutableListOf<String>()
+    fun parseCustomArgs(rawArgs: String): List<String> = sanitizeCustomArgs(rawArgs).first
+
+    fun sanitizeCustomArgs(rawArgs: String): Pair<List<String>, List<String>> {
+        if (rawArgs.isBlank()) return emptyList<String>() to emptyList()
+        val tokens = mutableListOf<String>()
         val current = StringBuilder()
         var inQuote: Char? = null
         for (ch in rawArgs.trim()) {
@@ -43,15 +65,32 @@ object UserControlHelpers {
                 ch == '"' || ch == '\'' -> inQuote = ch
                 ch.isWhitespace() -> {
                     if (current.isNotEmpty()) {
-                        result.add(current.toString())
+                        tokens.add(current.toString())
                         current.clear()
                     }
                 }
                 else -> current.append(ch)
             }
         }
-        if (current.isNotEmpty()) result.add(current.toString())
-        return result
+        if (current.isNotEmpty()) tokens.add(current.toString())
+
+        val safe = mutableListOf<String>()
+        val blocked = mutableListOf<String>()
+        var skipNextValue = false
+        for (token in tokens) {
+            if (skipNextValue) {
+                skipNextValue = false
+                continue
+            }
+            val flagName = token.substringBefore("=").lowercase(Locale.ROOT)
+            if (flagName in BLOCKED_YTDLP_FLAGS) {
+                blocked.add(flagName)
+                if (!token.contains("=")) skipNextValue = true
+            } else {
+                safe.add(token)
+            }
+        }
+        return safe to blocked
     }
 
     fun sanitizeBaseUrl(raw: String, fallback: String): String {

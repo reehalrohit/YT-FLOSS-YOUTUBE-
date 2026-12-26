@@ -44,6 +44,7 @@ import io.github.ytfloss.ui.components.VideoFeedCard
 private val HOME_CHIPS = listOf(
     "All",
     "For You",
+    "Live",
     "Tech",
     "AI",
     "Music",

@@ -192,6 +192,10 @@ fun ShortsScreen(
                         shortPlayer.prepare()
                         shortPlayer.playWhenReady = !pausedManually
                         activeStreamLoaded = true
+                        // Warm the repository cache for the next Short so swiping feels instant
+                        shorts.getOrNull(pagerState.currentPage + 1)?.let { nextShort ->
+                            runCatching { resolveStreamUrl(nextShort) }
+                        }
                     }
                 }
 
