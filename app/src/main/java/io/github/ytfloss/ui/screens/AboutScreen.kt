@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
@@ -78,6 +79,7 @@ fun AboutScreen(
     isCheckingUpdate: Boolean,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit,
+    onOpenChangelog: () -> Unit = {},
     onOpenCrashReports: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -263,6 +265,12 @@ fun AboutScreen(
                             }
                         }
                         Spacer(Modifier.height(2.dp))
+                        AboutActionRow(
+                            icon = Icons.Outlined.History,
+                            title = "Changelog",
+                            subtitle = "Release history & what's new in v${BuildConfig.VERSION_NAME}",
+                            onClick = onOpenChangelog,
+                        )
                         AboutActionRow(
                             icon = Icons.Outlined.BugReport,
                             title = "Crash Reports",

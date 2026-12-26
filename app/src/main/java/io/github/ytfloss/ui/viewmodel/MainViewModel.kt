@@ -303,6 +303,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
+    private val _showUpdatePopup = MutableStateFlow(false)
+    val showUpdatePopup: StateFlow<Boolean> = _showUpdatePopup.asStateFlow()
+
     private val _updateDownloadProgress = MutableStateFlow<Float?>(null)
     val updateDownloadProgress: StateFlow<Float?> = _updateDownloadProgress.asStateFlow()
 
@@ -1841,6 +1844,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updateChecker.checkLatestRelease(BuildConfig.VERSION_NAME, preferredAbi = preferredAbi)
                 .onSuccess { info ->
                     _latestRelease.value = info
+                    val isSkipped = settings.value.skippedUpdateTag.equals(info.tagName, ignoreCase = true)
+                    if (info.isUpdateAvailable && (!silent || !isSkipped)) {
+                        _showUpdatePopup.value = true
+                    }
                     if (!silent) {
                         _toastMessage.value = if (info.isUpdateAvailable) {
                             "Update available: ${info.tagName}"
@@ -1853,6 +1860,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!silent) _toastMessage.value = "Update check failed: ${err.message}"
                 }
             _isCheckingUpdate.value = false
+        }
+    }
+
+    fun dismissUpdatePopup() {
+        _showUpdatePopup.value = false
+    }
+
+    fun skipUpdateRelease(tagName: String) {
+        _showUpdatePopup.value = false
+        viewModelScope.launch {
+            settingsRepo.setSkippedUpdateTag(tagName)
+            _toastMessage.value = "Skipped update $tagName"
         }
     }
 
@@ -1872,6 +1891,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _updateDownloadProgress.value = null
             res.onSuccess { verifiedApk ->
+                _showUpdatePopup.value = false
                 _toastMessage.value = "SHA-256 verified! Opening installer…"
                 _pendingInstallApk.value = verifiedApk
             }.onFailure { err ->

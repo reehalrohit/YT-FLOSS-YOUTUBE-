@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.Button
@@ -75,6 +76,7 @@ fun SettingsScreen(
     latestRelease: ReleaseInfo? = null,
     isCheckingUpdate: Boolean = false,
     updateDownloadProgress: Float? = null,
+    canInstallPackages: Boolean = true,
     crashReportsCount: Int = 0,
     accountState: YouTubeAccountState = YouTubeAccountState(),
     accountSyncState: AccountSyncState = AccountSyncState(),
@@ -107,6 +109,8 @@ fun SettingsScreen(
     onDownloadIncludeChannelChanged: (Boolean) -> Unit = {},
     onYtDlpCustomArgsSaved: (String) -> Unit = {},
     onBackgroundPlaybackChanged: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     onAutoPlayNextChanged: (Boolean) -> Unit,
     onAutoResumeChanged: (Boolean) -> Unit = {},
     onSkipSilenceChanged: (Boolean) -> Unit = {},
@@ -135,6 +139,8 @@ fun SettingsScreen(
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onDownloadUpdate: (ReleaseInfo) -> Unit = {},
+    onRequestInstallPermission: () -> Unit = {},
+    onOpenChangelog: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
     onSignOutAccount: () -> Unit = {},
     onOpenCrashReports: () -> Unit = {},
@@ -337,6 +343,23 @@ fun SettingsScreen(
                     ToggleRow("Auto-resume from last position", settings.autoResumeEnabled, onAutoResumeChanged)
                     ToggleRow("Skip silence (great for podcasts)", settings.skipSilenceEnabled, onSkipSilenceChanged)
                     ToggleRow("Background audio playback", settings.backgroundPlayback, onBackgroundPlaybackChanged)
+                    if (settings.backgroundPlayback) {
+                        Text(
+                            "Keep audio running with screen off by allowing notifications and unrestricted battery.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onOpenNotificationSettings, modifier = Modifier.weight(1f)) {
+                                Text("Notifications", maxLines = 1)
+                            }
+                            OutlinedButton(onClick = onOpenBatterySettings, modifier = Modifier.weight(1f)) {
+                                Text("Battery", maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
                     ToggleRow("Auto-play next video", settings.autoPlayNext, onAutoPlayNextChanged)
                 }
             }
@@ -631,6 +654,25 @@ fun SettingsScreen(
                         )
                     }
                     ToggleRow("Check for updates on startup", settings.autoCheckUpdates, onAutoCheckUpdatesChanged)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Install unknown apps permission", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = if (canInstallPackages) "Allowed — in-app updates enabled" else "Not allowed — tap Allow to enable updates",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (canInstallPackages) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = onRequestInstallPermission) {
+                            Text(if (canInstallPackages) "Manage" else "Allow")
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                     if (updateDownloadProgress != null) {
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
@@ -672,6 +714,12 @@ fun SettingsScreen(
                         ) { Text("View Release Notes on GitHub") }
                     }
                     Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onOpenChangelog, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.History, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("View Changelog")
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = onOpenCrashReports, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Outlined.BugReport, null, modifier = Modifier.size(16.dp))

@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -57,14 +58,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.data.model.ThemeOption
 import io.github.ytfloss.data.model.UserControlHelpers
 import io.github.ytfloss.security.SignatureVerifier
 import io.github.ytfloss.ui.components.BottomTab
+import io.github.ytfloss.ui.components.ChangelogDialog
 import io.github.ytfloss.ui.components.DownloadBottomSheet
 import io.github.ytfloss.ui.components.FlowBottomNavigationBar
 import io.github.ytfloss.ui.components.MiniPlayerBar
+import io.github.ytfloss.ui.components.UpdateAvailableDialog
 import io.github.ytfloss.ui.screens.AboutScreen
 import io.github.ytfloss.ui.screens.AccountSignInScreen
 import io.github.ytfloss.ui.screens.BucketListScreen
@@ -385,6 +391,7 @@ private fun YtFlossAppRoot(
     val isUpdatingYtDlp by viewModel.isUpdatingYtDlp.collectAsState()
     val latestRelease by viewModel.latestRelease.collectAsState()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
+    val showUpdatePopup by viewModel.showUpdatePopup.collectAsState()
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val crashReports by viewModel.crashReports.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
@@ -400,6 +407,7 @@ private fun YtFlossAppRoot(
     val loopVideo by viewModel.loopVideo.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     var showSaveDialog by remember { mutableStateOf(false) }
+    var showChangelogDialog by remember { mutableStateOf(false) }
 
     val sleepTimerLabel = when {
         sleepAtEndOfMedia -> "End"
@@ -416,6 +424,49 @@ private fun YtFlossAppRoot(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canInstallPackages by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstallPackages = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                    context.packageManager.canRequestPackageInstalls()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val requestInstallPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            runCatching { context.startActivity(intent) }
+                .onFailure { Toast.makeText(context, "Could not open install permission settings", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    val openNotificationSettings: () -> Unit = {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    val openBatterySettings: () -> Unit = {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                    )
+                }
+            }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -585,6 +636,7 @@ private fun YtFlossAppRoot(
                         latestRelease = latestRelease,
                         isCheckingUpdate = isCheckingUpdate,
                         updateDownloadProgress = updateDownloadProgress,
+                        canInstallPackages = canInstallPackages,
                         crashReportsCount = crashReports.size,
                         accountState = accountState,
                         accountSyncState = accountSyncState,
@@ -617,6 +669,8 @@ private fun YtFlossAppRoot(
                         onDownloadIncludeChannelChanged = viewModel::setDownloadIncludeChannel,
                         onYtDlpCustomArgsSaved = viewModel::setYtDlpCustomArgs,
                         onBackgroundPlaybackChanged = viewModel::setBackgroundPlayback,
+                        onOpenBatterySettings = openBatterySettings,
+                        onOpenNotificationSettings = openNotificationSettings,
                         onAutoPlayNextChanged = viewModel::setAutoPlayNext,
                         onAutoResumeChanged = viewModel::setAutoResumeEnabled,
                         onSkipSilenceChanged = viewModel::setSkipSilenceEnabled,
@@ -645,6 +699,8 @@ private fun YtFlossAppRoot(
                         onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
                         onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
                         onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                        onRequestInstallPermission = requestInstallPermission,
+                        onOpenChangelog = { showChangelogDialog = true },
                         onOpenAccount = { subRoute = SubRoute.Account },
                         onSignOutAccount = viewModel::signOutAccount,
                         onOpenCrashReports = {
@@ -691,6 +747,7 @@ private fun YtFlossAppRoot(
                         isCheckingUpdate = isCheckingUpdate,
                         onBack = { subRoute = SubRoute.None },
                         onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                        onOpenChangelog = { showChangelogDialog = true },
                         onOpenCrashReports = {
                             viewModel.refreshCrashReports()
                             subRoute = SubRoute.CrashReports
@@ -944,6 +1001,37 @@ private fun YtFlossAppRoot(
                 onStartDownload = { mode, quality, engine, embedSubs ->
                     viewModel.startDownload(vid, mode, quality, engine, embedSubs)
                 },
+            )
+        }
+
+        val releaseForPopup = latestRelease
+        if (showUpdatePopup && releaseForPopup != null && releaseForPopup.isUpdateAvailable) {
+            UpdateAvailableDialog(
+                release = releaseForPopup,
+                downloadProgress = updateDownloadProgress,
+                canInstallPackages = canInstallPackages,
+                onGrantInstallPermission = requestInstallPermission,
+                onDownloadAndInstall = {
+                    if (!canInstallPackages) {
+                        requestInstallPermission()
+                    } else {
+                        viewModel.downloadAndInstallUpdate(releaseForPopup)
+                    }
+                },
+                onOpenGitHub = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releaseForPopup.releaseUrl)))
+                    }
+                },
+                onSkipVersion = { viewModel.skipUpdateRelease(releaseForPopup.tagName) },
+                onDismiss = viewModel::dismissUpdatePopup,
+            )
+        }
+
+        if (showChangelogDialog) {
+            ChangelogDialog(
+                onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                onDismiss = { showChangelogDialog = false },
             )
         }
     }

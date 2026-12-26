@@ -12,9 +12,12 @@
 -dontwarn org.w3c.dom.**
 
 # youtubedl-android & FFmpeg & Jackson
+-keep class com.yausername.** { *; }
 -keep class com.yausername.youtubedl_android.** { *; }
 -keep class com.yausername.ffmpeg.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
+-keep class org.apache.commons.io.** { *; }
+-keep class org.apache.commons.compress.** { *; }
 -dontwarn com.fasterxml.jackson.**
 -dontwarn org.apache.commons.**
 -dontwarn java.beans.**

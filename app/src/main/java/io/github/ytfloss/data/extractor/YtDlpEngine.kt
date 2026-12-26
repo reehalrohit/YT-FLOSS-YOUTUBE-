@@ -56,7 +56,12 @@ class YtDlpEngine(
     }
 
     suspend fun updateBinary(): Result<String> = withContext(Dispatchers.IO) {
-        ensureInitialized().onFailure { return@withContext Result.failure(it) }
+        ensureInitialized().onFailure { err ->
+            val msg = err.cause?.message?.takeIf { it.isNotBlank() }
+                ?: err.message?.takeIf { it.isNotBlank() && it.length > 6 }
+                ?: "Failed to initialize yt-dlp runtime"
+            return@withContext Result.failure(IllegalStateException(msg, err))
+        }
         runCatching {
             val status = YoutubeDL.getInstance().updateYoutubeDL(
                 context.applicationContext,
@@ -67,6 +72,12 @@ class YtDlpEngine(
                 YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp is already up to date"
                 else -> "yt-dlp update status: ${status?.name ?: "unknown"}"
             }
+        }.recoverCatching { err ->
+            val readable = generateSequence(err) { it.cause }
+                .mapNotNull { it.message?.trim()?.takeIf { m -> m.length > 6 && !m.matches(Regex("[a-z0-9]+\\.[a-z0-9]+")) } }
+                .firstOrNull()
+                ?: "Could not update yt-dlp (check internet connection or try again)"
+            throw IllegalStateException(readable, err)
         }
     }
 

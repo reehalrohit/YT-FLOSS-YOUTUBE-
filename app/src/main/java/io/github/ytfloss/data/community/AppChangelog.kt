@@ -1,0 +1,77 @@
+package io.github.ytfloss.data.community
+
+data class ChangelogEntry(
+    val version: String,
+    val title: String,
+    val highlights: List<String>,
+)
+
+/**
+ * Built-in offline changelog rendered in the Changelog dialog and referenced
+ * alongside live GitHub release notes inside the update popup.
+ */
+object AppChangelog {
+    val entries: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            version = "v0.3.11",
+            title = "Update Popup, Changelog, Permissions & Background Reliability",
+            highlights = listOf(
+                "Automatic in-app Update Available popup with release notes, SHA-256 progress bar, Later & Skip controls",
+                "Built-in Changelog viewer accessible from Settings & About YT Floss",
+                "Live Install Unknown Apps permission card with one-tap Android Settings shortcut",
+                "Added WAKE_LOCK permission & Battery Optimization shortcut for reliable screen-off background playback",
+                "Fixed R8 keep rules and error formatting for the yt-dlp binary updater (no more cryptic t4.e errors)",
+            ),
+        ),
+        ChangelogEntry(
+            version = "v0.3.10",
+            title = "Full YouTube Account Data Sync",
+            highlights = listOf(
+                "Syncs account profile name & @handle, Home recommendations (incl. lockupViewModel), and Watch History",
+                "Syncs Subscribed Channels (FEchannels) into the Subs avatar bar & Subscriptions feed",
+                "Syncs Watch Later, Liked Videos, Liked Music, and up to 20 saved custom playlists with 2-page pagination",
+                "Detects expired sessions clearly & adds one-tap Sync YouTube Data Now in Library",
+            ),
+        ),
+        ChangelogEntry(
+            version = "v0.3.8",
+            title = "Video / Stream Buffer & 256 MB Disk Cache",
+            highlights = listOf(
+                "4 RAM buffer presets: Data Saver, Balanced, High (2 min), and Max (5 min)",
+                "Optional 256 MB LRU disk stream cache with live usage readout & Clear buffer button",
+                "Live +XXs buf indicator pill & fixed hidden-controls re-buffering spinner",
+            ),
+        ),
+        ChangelogEntry(
+            version = "v0.3.7",
+            title = "BloomeeTunes-Inspired Music Upgrade",
+            highlights = listOf(
+                "Built-in Equalizer & Bass Boost (7 presets + custom per-band tuning)",
+                "Crossfade transitions, Local device music scanner, and dynamic album-art gradient UI",
+                "Karaoke synced lyrics with manual timing offset, Smart Replace & optional Last.fm scrobbling",
+            ),
+        ),
+        ChangelogEntry(
+            version = "v0.3.6",
+            title = "Optional Google / YouTube Sign-In & Cookies",
+            highlights = listOf(
+                "Isolated HTTPS-only Google WebView sign-in and Netscape/JSON/header cookie import",
+                "AES-256-GCM Android Keystore encryption inside noBackupFilesDir",
+            ),
+        ),
+        ChangelogEntry(
+            version = "v0.3.5",
+            title = "Hardening, Crash Reports, About & Strict V1+V2+V3 Signing",
+            highlights = listOf(
+                "Local-only Crash Reports screen, About YT Floss screen & verified SHA-256 APK updates",
+                "Auto-PiP with remote actions, HomeFeedCache, codec/caption preferences & paged search",
+                "Strict V1 + V2 + V3 APK Signature Scheme verification on every release",
+            ),
+        ),
+    )
+
+    fun formatMarkdown(entry: ChangelogEntry): String = buildString {
+        appendLine("${entry.version} — ${entry.title}")
+        entry.highlights.forEach { appendLine("• $it") }
+    }.trim()
+}
