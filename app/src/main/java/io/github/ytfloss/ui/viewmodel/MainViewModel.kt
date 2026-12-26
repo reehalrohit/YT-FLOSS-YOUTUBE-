@@ -76,6 +76,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -322,6 +323,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _crashReports = MutableStateFlow<List<CrashReportEntry>>(emptyList())
     val crashReports: StateFlow<List<CrashReportEntry>> = _crashReports.asStateFlow()
+
+    private val _pendingCrashDialog = MutableStateFlow<CrashReportEntry?>(null)
+    val pendingCrashDialog: StateFlow<CrashReportEntry?> = _pendingCrashDialog.asStateFlow()
+
+    private val _isUploadingCrashes = MutableStateFlow(false)
+    val isUploadingCrashes: StateFlow<Boolean> = _isUploadingCrashes.asStateFlow()
+
+    private val _crashUploadStatus = MutableStateFlow<String?>(null)
+    val crashUploadStatus: StateFlow<String?> = _crashUploadStatus.asStateFlow()
 
     val accountState: StateFlow<YouTubeAccountState> = app.cookieStore.accountState
 
@@ -667,13 +677,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Check for unread local crash reports from a prior session
+        // Check for unread local crash reports from a prior session & auto-send if configured
         viewModelScope.launch(Dispatchers.IO) {
             val reports = CrashReporter.listReports(app)
             _crashReports.value = reports
             val unread = CrashReporter.consumeUnreadCrashFlag(app)
+            val currentSettings = runCatching { settingsRepo.settingsFlow.first() }.getOrDefault(UserSettings())
             if (!unread.isNullOrBlank()) {
-                _toastMessage.value = "Previous crash saved locally — view in Settings → Crash Reports"
+                val entry = CrashReporter.readReportByName(app, unread) ?: reports.firstOrNull()
+                if (entry != null && currentSettings.crashPromptOnLaunch) {
+                    _pendingCrashDialog.value = entry
+                } else {
+                    _toastMessage.value = "Previous crash saved — view in Settings → Crash Reports"
+                }
+            }
+            if (currentSettings.autoSendCrashReports &&
+                CrashReporter.validateWebhookUrl(currentSettings.crashReportWebhookUrl) != null &&
+                reports.any { !it.isUploaded }
+            ) {
+                uploadPendingCrashReportsInternal(currentSettings.crashReportWebhookUrl, silent = true)
             }
         }
 
@@ -1927,11 +1949,125 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pendingInstallApk.value = null
     }
 
-    // --- Local Crash Reports ---
+    // --- Crash Reports (Local + Optional HTTPS Auto-Send + Recovery Dialog) ---
 
     fun refreshCrashReports() {
         viewModelScope.launch(Dispatchers.IO) {
             _crashReports.value = CrashReporter.listReports(app)
+        }
+    }
+
+    fun dismissPendingCrashDialog() {
+        _pendingCrashDialog.value = null
+    }
+
+    fun setAutoSendCrashReports(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setAutoSendCrashReports(enabled)
+            if (enabled) {
+                val url = settings.value.crashReportWebhookUrl
+                if (CrashReporter.validateWebhookUrl(url) == null) {
+                    _crashUploadStatus.value = "Enter and save an HTTPS webhook URL to enable auto-send"
+                } else {
+                    uploadPendingCrashReportsInternal(url, silent = false)
+                }
+            } else {
+                _crashUploadStatus.value = "Auto-send disabled"
+            }
+        }
+    }
+
+    fun setCrashReportWebhookUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch {
+                settingsRepo.setCrashReportWebhookUrl("")
+                settingsRepo.setAutoSendCrashReports(false)
+                _crashUploadStatus.value = "Webhook URL cleared"
+            }
+            return
+        }
+        val validated = CrashReporter.validateWebhookUrl(trimmed)
+        if (validated == null) {
+            _crashUploadStatus.value = "Invalid URL — must start with https://"
+            _toastMessage.value = "Enter a valid HTTPS webhook URL"
+            return
+        }
+        viewModelScope.launch {
+            settingsRepo.setCrashReportWebhookUrl(validated)
+            _crashUploadStatus.value = "Saved HTTPS webhook URL"
+            _toastMessage.value = "Webhook URL saved"
+        }
+    }
+
+    fun setCrashPromptOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setCrashPromptOnLaunch(enabled)
+        }
+    }
+
+    fun uploadPendingCrashReportsNow() {
+        val url = settings.value.crashReportWebhookUrl
+        viewModelScope.launch(Dispatchers.IO) {
+            uploadPendingCrashReportsInternal(url, silent = false)
+        }
+    }
+
+    private suspend fun uploadPendingCrashReportsInternal(webhookUrl: String, silent: Boolean) {
+        if (_isUploadingCrashes.value) return
+        val safeUrl = CrashReporter.validateWebhookUrl(webhookUrl)
+        if (safeUrl == null) {
+            if (!silent) _crashUploadStatus.value = "Invalid HTTPS webhook URL"
+            return
+        }
+        _isUploadingCrashes.value = true
+        val result = CrashReporter.uploadPendingReports(
+            context = app,
+            client = io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader.sharedClient,
+            webhookUrl = safeUrl,
+        )
+        _crashReports.value = CrashReporter.listReports(app)
+        _isUploadingCrashes.value = false
+        when {
+            result.sent > 0 && result.failed == 0 -> {
+                _crashUploadStatus.value = "Sent ${result.sent} crash report(s)"
+                _toastMessage.value = "Auto-sent ${result.sent} crash report(s)"
+            }
+            result.sent > 0 && result.failed > 0 -> {
+                _crashUploadStatus.value = "Sent ${result.sent}, ${result.failed} failed (${result.lastError ?: "network"})"
+            }
+            result.failed > 0 -> {
+                _crashUploadStatus.value = "Upload failed: ${result.lastError ?: "network error"} (will retry next launch)"
+                if (!silent) _toastMessage.value = "Crash report upload failed"
+            }
+            !silent -> {
+                _crashUploadStatus.value = "All crash reports are already uploaded"
+            }
+        }
+    }
+
+    fun sendTestCrashReport(rawUrl: String) {
+        if (_isUploadingCrashes.value) return
+        val validated = CrashReporter.validateWebhookUrl(rawUrl)
+        if (validated == null) {
+            _crashUploadStatus.value = "Invalid URL — must start with https://"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _isUploadingCrashes.value = true
+            _crashUploadStatus.value = "Sending test report…"
+            val res = CrashReporter.sendTestReport(
+                client = io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader.sharedClient,
+                webhookUrl = validated,
+            )
+            _isUploadingCrashes.value = false
+            res.onSuccess { code ->
+                _crashUploadStatus.value = "Test succeeded (HTTP $code)"
+                _toastMessage.value = "Test crash report sent (HTTP $code)"
+            }.onFailure { err ->
+                _crashUploadStatus.value = "Test failed: ${err.message ?: "error"}"
+                _toastMessage.value = "Webhook test failed"
+            }
         }
     }
 
@@ -1946,6 +2082,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             CrashReporter.clearAll(app)
             _crashReports.value = emptyList()
+            _crashUploadStatus.value = null
             _toastMessage.value = "Crash reports cleared"
         }
     }

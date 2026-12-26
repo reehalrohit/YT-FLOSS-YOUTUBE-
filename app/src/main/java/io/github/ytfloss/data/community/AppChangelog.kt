@@ -13,6 +13,16 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.14",
+            title = "Automatic Crash Reports & Recovery Dialog",
+            highlights = listOf(
+                "Optional HTTPS webhook auto-send supporting Discord, Slack, ntfy.sh, or generic JSON collectors with deduplication & next-launch retry",
+                "Automatic crash-recovery dialog on next launch with one-tap Send to GitHub, Copy, View All & Dismiss",
+                "Automatic secret/cookie/signed-URL redaction before sending any crash report off-device or opening GitHub Issues",
+                "Added Save, Test Webhook, Send Pending Now controls and Uploaded badges in Crash Reports",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.13",
             title = "Background Playback, Music Tab & Crash Fix",
             highlights = listOf(

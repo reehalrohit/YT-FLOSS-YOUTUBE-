@@ -75,6 +75,7 @@ import io.github.ytfloss.ui.screens.AboutScreen
 import io.github.ytfloss.ui.screens.AccountSignInScreen
 import io.github.ytfloss.ui.screens.BucketListScreen
 import io.github.ytfloss.ui.screens.ChannelScreen
+import io.github.ytfloss.ui.screens.CrashRecoveryDialog
 import io.github.ytfloss.ui.screens.CrashReportsScreen
 import io.github.ytfloss.ui.screens.DownloadsScreen
 import io.github.ytfloss.ui.screens.HomeScreen
@@ -401,6 +402,9 @@ private fun YtFlossAppRoot(
     val showUpdatePopup by viewModel.showUpdatePopup.collectAsState()
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val crashReports by viewModel.crashReports.collectAsState()
+    val pendingCrashDialog by viewModel.pendingCrashDialog.collectAsState()
+    val isUploadingCrashes by viewModel.isUploadingCrashes.collectAsState()
+    val crashUploadStatus by viewModel.crashUploadStatus.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
     val accountSyncState by viewModel.accountSyncState.collectAsState()
     val localTracks by viewModel.localTracks.collectAsState()
@@ -743,6 +747,16 @@ private fun YtFlossAppRoot(
 
                     SubRoute.CrashReports -> CrashReportsScreen(
                         reports = crashReports,
+                        autoSendEnabled = settings.autoSendCrashReports,
+                        webhookUrl = settings.crashReportWebhookUrl,
+                        promptOnLaunch = settings.crashPromptOnLaunch,
+                        isUploading = isUploadingCrashes,
+                        uploadStatus = crashUploadStatus,
+                        onAutoSendChanged = viewModel::setAutoSendCrashReports,
+                        onWebhookUrlSaved = viewModel::setCrashReportWebhookUrl,
+                        onPromptOnLaunchChanged = viewModel::setCrashPromptOnLaunch,
+                        onTestWebhook = viewModel::sendTestCrashReport,
+                        onUploadPendingNow = viewModel::uploadPendingCrashReportsNow,
                         onBack = { subRoute = SubRoute.None },
                         onDeleteReport = viewModel::deleteCrashReport,
                         onClearAll = viewModel::clearCrashReports,
@@ -1039,6 +1053,35 @@ private fun YtFlossAppRoot(
             ChangelogDialog(
                 onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
                 onDismiss = { showChangelogDialog = false },
+            )
+        }
+
+        val crashEntryForDialog = pendingCrashDialog
+        if (crashEntryForDialog != null) {
+            CrashRecoveryDialog(
+                entry = crashEntryForDialog,
+                autoUploadAttempted = settings.autoSendCrashReports &&
+                    io.github.ytfloss.security.CrashReporter.validateWebhookUrl(settings.crashReportWebhookUrl) != null,
+                onSendToGitHub = {
+                    viewModel.dismissPendingCrashDialog()
+                    val url = io.github.ytfloss.security.CrashReporter.buildGitHubIssueUrl(crashEntryForDialog)
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        .onFailure {
+                            Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                        }
+                },
+                onCopy = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val sanitized = io.github.ytfloss.security.CrashReporter.sanitizeForUpload(crashEntryForDialog.content)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("YT Floss Crash Report", sanitized))
+                    Toast.makeText(context, "Sanitized crash report copied", Toast.LENGTH_SHORT).show()
+                },
+                onViewAll = {
+                    viewModel.dismissPendingCrashDialog()
+                    viewModel.refreshCrashReports()
+                    subRoute = SubRoute.CrashReports
+                },
+                onDismiss = viewModel::dismissPendingCrashDialog,
             )
         }
     }

@@ -71,6 +71,10 @@ data class UserSettings(
     val blockedKeywords: String = "",
     val autoCheckUpdates: Boolean = true,
     val skippedUpdateTag: String = "",
+    // Crash Reporting
+    val autoSendCrashReports: Boolean = false,
+    val crashReportWebhookUrl: String = "",
+    val crashPromptOnLaunch: Boolean = true,
     // Music, Audio Effects & Last.fm
     val eqEnabled: Boolean = false,
     val eqPreset: String = "Flat",
@@ -145,6 +149,9 @@ class SettingsRepository(private val context: Context) {
         val BLOCKED_KEYWORDS = stringPreferencesKey("blocked_keywords")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
+        val AUTO_SEND_CRASH_REPORTS = booleanPreferencesKey("auto_send_crash_reports")
+        val CRASH_WEBHOOK_URL = stringPreferencesKey("crash_report_webhook_url")
+        val CRASH_PROMPT_ON_LAUNCH = booleanPreferencesKey("crash_prompt_on_launch")
 
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_PRESET = stringPreferencesKey("eq_preset")
@@ -214,6 +221,9 @@ class SettingsRepository(private val context: Context) {
             blockedKeywords = p[Keys.BLOCKED_KEYWORDS].orEmpty(),
             autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: true,
             skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG].orEmpty(),
+            autoSendCrashReports = p[Keys.AUTO_SEND_CRASH_REPORTS] ?: false,
+            crashReportWebhookUrl = p[Keys.CRASH_WEBHOOK_URL].orEmpty(),
+            crashPromptOnLaunch = p[Keys.CRASH_PROMPT_ON_LAUNCH] ?: true,
 
             eqEnabled = p[Keys.EQ_ENABLED] ?: false,
             eqPreset = p[Keys.EQ_PRESET] ?: "Flat",
@@ -283,6 +293,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setBlockedKeywords(raw: String) { context.dataStore.edit { it[Keys.BLOCKED_KEYWORDS] = raw } }
     suspend fun setAutoCheckUpdates(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled } }
     suspend fun setSkippedUpdateTag(tag: String) { context.dataStore.edit { it[Keys.SKIPPED_UPDATE_TAG] = tag.trim() } }
+    suspend fun setAutoSendCrashReports(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_SEND_CRASH_REPORTS] = enabled } }
+    suspend fun setCrashReportWebhookUrl(url: String) { context.dataStore.edit { it[Keys.CRASH_WEBHOOK_URL] = url.trim() } }
+    suspend fun setCrashPromptOnLaunch(enabled: Boolean) { context.dataStore.edit { it[Keys.CRASH_PROMPT_ON_LAUNCH] = enabled } }
 
     suspend fun setEqEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.EQ_ENABLED] = enabled } }
     suspend fun setEqPreset(preset: String) { context.dataStore.edit { it[Keys.EQ_PRESET] = preset } }

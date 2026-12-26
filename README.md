@@ -97,7 +97,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 - **Release APK signing verification** hard-blocks tampered or re-signed unofficial APKs.
 - **Optional `FLAG_SECURE` toggle** in Settings to block screenshots and hide the app preview in Recents.
 - **Verified in-app updates:** downloads the matching ABI APK from GitHub Releases and verifies its SHA-256 hash against `checksums.txt` before opening the installer.
-- **Local-only Crash Reports:** records uncaught exceptions on-device (latest 15 logs) with expandable stack traces, Copy, Share, Delete, and optional GitHub Issue reporting — zero automatic uploads.
+- **Crash Reports & Automatic Recovery:** records uncaught exceptions locally (latest 15 logs), shows a **next-launch recovery dialog** with one-tap **Send to GitHub**, and supports **optional HTTPS webhook auto-send** (`Discord`, `Slack`, `ntfy.sh`, or generic JSON POST) with deduplication, next-launch retry, and automatic redaction of cookies, tokens, and signed stream URLs.
 - **About YT Floss screen:** displays version info, GPLv3 license, signing certificate SHA-256 fingerprint, quick links, privacy pledge, and open-source credits.
 - All user data is stored locally in **Room** (with explicit non-destructive migrations): watch history, resume positions, subscriptions, **custom playlists**, Watch Later, Liked videos, Liked music, Saved Shorts, search history, and download queue.
 - **Deep-link support:** paste or share any YouTube video, playlist, or channel URL straight to **YT Floss**.
