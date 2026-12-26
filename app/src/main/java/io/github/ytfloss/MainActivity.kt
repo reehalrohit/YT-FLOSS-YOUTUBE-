@@ -1,7 +1,9 @@
 package io.github.ytfloss
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -27,8 +29,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.ui.components.BottomTab
@@ -40,6 +44,7 @@ import io.github.ytfloss.ui.screens.ChannelScreen
 import io.github.ytfloss.ui.screens.DownloadsScreen
 import io.github.ytfloss.ui.screens.HomeScreen
 import io.github.ytfloss.ui.screens.LibraryScreen
+import io.github.ytfloss.ui.screens.MusicPlayerScreen
 import io.github.ytfloss.ui.screens.MusicScreen
 import io.github.ytfloss.ui.screens.PlayerScreen
 import io.github.ytfloss.ui.screens.PlaylistsScreen
@@ -50,6 +55,7 @@ import io.github.ytfloss.ui.screens.ShortsScreen
 import io.github.ytfloss.ui.screens.SubscriptionsScreen
 import io.github.ytfloss.ui.theme.YtFlossTheme
 import io.github.ytfloss.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
 
 private sealed interface SubRoute {
     data object None : SubRoute
@@ -126,6 +132,7 @@ private fun YtFlossAppRoot(
 ) {
     var activeTab by remember { mutableStateOf(BottomTab.HOME) }
     var subRoute by remember { mutableStateOf<SubRoute>(SubRoute.None) }
+    val uiScope = rememberCoroutineScope()
 
     val settings by viewModel.settings.collectAsState()
     val homeState by viewModel.homeState.collectAsState()
@@ -137,7 +144,9 @@ private fun YtFlossAppRoot(
     val subsLoading by viewModel.subsLoading.collectAsState()
     val subsFilter by viewModel.subsFilter.collectAsState()
     val searchState by viewModel.searchState.collectAsState()
+    val searchHistory by viewModel.searchHistory.collectAsState()
     val playerState by viewModel.playerState.collectAsState()
+    val queueState by viewModel.queueState.collectAsState()
     val channelState by viewModel.channelState.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val downloadsCount by viewModel.downloadsCount.collectAsState()
@@ -156,29 +165,31 @@ private fun YtFlossAppRoot(
     val savedShorts by viewModel.savedShorts.collectAsState()
     val savedShortsCount by viewModel.savedShortsCount.collectAsState()
     val downloadSheetVideo by viewModel.downloadSheetVideo.collectAsState()
+    val deArrowOverrides by viewModel.deArrowOverrides.collectAsState()
+    val tasteProfile by viewModel.tasteProfile.collectAsState()
     val ytDlpVersion by viewModel.ytDlpVersion.collectAsState()
     val ytDlpUpdateStatus by viewModel.ytDlpUpdateStatus.collectAsState()
     val isUpdatingYtDlp by viewModel.isUpdatingYtDlp.collectAsState()
+    val latestRelease by viewModel.latestRelease.collectAsState()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     var showSaveDialog by remember { mutableStateOf(false) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    val importSubsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    val importSubsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { jsonText ->
-                viewModel.importNewPipeSubscriptionsJson(jsonText)
-            }
+            }.getOrNull()?.let(viewModel::importNewPipeSubscriptionsJson)
         }
     }
 
-    val exportSubsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
+    val exportSubsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             val payload = viewModel.exportNewPipeSubscriptionsJson()
             runCatching {
@@ -187,6 +198,27 @@ private fun YtFlossAppRoot(
             }
         }
     }
+
+    val importFullBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let(viewModel::importFullBackupJson)
+        }
+    }
+
+    val exportFullBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            uiScope.launch {
+                val payload = viewModel.exportFullBackupJson()
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                    Toast.makeText(context, "Full backup saved", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(toastMessage) {
         if (!toastMessage.isNullOrBlank()) {
             Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
@@ -194,10 +226,10 @@ private fun YtFlossAppRoot(
         }
     }
 
-    // Back gesture handling: Player -> SubRoute -> Home tab
-    BackHandler(enabled = playerState.isExpanded || subRoute != SubRoute.None || activeTab != BottomTab.HOME) {
+    val anyPlayerExpanded = playerState.isExpanded || playerState.isMusicExpanded
+    BackHandler(enabled = anyPlayerExpanded || subRoute != SubRoute.None || activeTab != BottomTab.HOME) {
         when {
-            playerState.isExpanded -> viewModel.collapsePlayer()
+            anyPlayerExpanded -> viewModel.collapsePlayer()
             subRoute != SubRoute.None -> subRoute = SubRoute.None
             else -> activeTab = BottomTab.HOME
         }
@@ -209,6 +241,17 @@ private fun YtFlossAppRoot(
         subRoute = SubRoute.Channel(url)
     }
 
+    val openDownloadWithPermission: (io.github.ytfloss.data.model.VideoItem) -> Unit = { vid ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        viewModel.openDownloadSheet(vid)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -218,7 +261,7 @@ private fun YtFlossAppRoot(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                if (!playerState.isExpanded) {
+                if (!anyPlayerExpanded) {
                     Column {
                         val activeVideo = playerState.video
                         if (activeVideo != null) {
@@ -252,257 +295,235 @@ private fun YtFlossAppRoot(
                     .background(MaterialTheme.colorScheme.background)
                     .padding(bottom = innerPadding.calculateBottomPadding()),
             ) {
-                        when (val route = subRoute) {
-                            SubRoute.Search -> SearchScreen(
-                                query = searchState.query,
-                                results = searchState.results,
-                                selectedFilter = searchState.filter,
-                                isLoading = searchState.isLoading,
-                                errorMessage = searchState.errorMessage,
-                                onQueryChange = viewModel::updateSearchQuery,
-                                onSearch = viewModel::performSearch,
-                                onFilterChange = viewModel::updateSearchFilter,
-                                onBack = { subRoute = SubRoute.None },
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                when (val route = subRoute) {
+                    SubRoute.Search -> SearchScreen(
+                        query = searchState.query,
+                        results = searchState.results,
+                        suggestions = searchState.suggestions,
+                        searchHistory = searchHistory,
+                        selectedFilter = searchState.filter,
+                        isLoading = searchState.isLoading,
+                        errorMessage = searchState.errorMessage,
+                        onQueryChange = viewModel::updateSearchQuery,
+                        onSearch = viewModel::performSearch,
+                        onFilterChange = viewModel::updateSearchFilter,
+                        onDeleteHistoryItem = viewModel::deleteSearchHistoryItem,
+                        onClearHistory = viewModel::clearSearchHistory,
+                        onBack = { subRoute = SubRoute.None },
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            SubRoute.Downloads -> DownloadsScreen(
-                                downloads = downloads,
-                                onBack = { subRoute = SubRoute.None },
-                                onCancel = viewModel::cancelDownload,
-                                onDelete = viewModel::deleteDownload,
-                            )
+                    SubRoute.Downloads -> DownloadsScreen(
+                        downloads = downloads,
+                        onBack = { subRoute = SubRoute.None },
+                        onCancel = viewModel::cancelDownload,
+                        onDelete = viewModel::deleteDownload,
+                    )
 
-                            SubRoute.Settings -> SettingsScreen(
-                                settings = settings,
-                                ytDlpVersion = ytDlpVersion,
-                                ytDlpUpdateStatus = ytDlpUpdateStatus,
-                                isUpdatingYtDlp = isUpdatingYtDlp,
-                                onBack = { subRoute = SubRoute.None },
-                                onThemeSelected = viewModel::setTheme,
-                                onStreamEngineSelected = viewModel::setStreamEngine,
-                                onDownloadEngineSelected = viewModel::setDownloadEngine,
-                                onPreferredQualitySelected = viewModel::setPreferredQuality,
-                                onEmbedSubsChanged = viewModel::setEmbedSubtitles,
-                                onBackgroundPlaybackChanged = viewModel::setBackgroundPlayback,
-                                onAutoPlayNextChanged = viewModel::setAutoPlayNext,
-                                onSponsorBlockChanged = viewModel::setSponsorBlockEnabled,
-                                onRydChanged = viewModel::setRydEnabled,
-                                onDeArrowChanged = viewModel::setDeArrowEnabled,
-                                onImportNewPipeSubs = {
-                                    importSubsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                },
-                                onExportNewPipeSubs = {
-                                    exportSubsLauncher.launch("yt-floss-newpipe-subscriptions.json")
-                                },
-                                onUpdateYtDlp = viewModel::updateYtDlp,
-                                onClearHistory = viewModel::clearHistory,
-                            )
+                    SubRoute.Settings -> SettingsScreen(
+                        settings = settings,
+                        ytDlpVersion = ytDlpVersion,
+                        ytDlpUpdateStatus = ytDlpUpdateStatus,
+                        isUpdatingYtDlp = isUpdatingYtDlp,
+                        latestRelease = latestRelease,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onBack = { subRoute = SubRoute.None },
+                        onThemeSelected = viewModel::setTheme,
+                        onStreamEngineSelected = viewModel::setStreamEngine,
+                        onDownloadEngineSelected = viewModel::setDownloadEngine,
+                        onPreferredQualitySelected = viewModel::setPreferredQuality,
+                        onEmbedSubsChanged = viewModel::setEmbedSubtitles,
+                        onBackgroundPlaybackChanged = viewModel::setBackgroundPlayback,
+                        onAutoPlayNextChanged = viewModel::setAutoPlayNext,
+                        onSponsorBlockChanged = viewModel::setSponsorBlockEnabled,
+                        onSponsorActionModeChanged = viewModel::setSponsorActionMode,
+                        onSponsorIntroActionChanged = viewModel::setSponsorIntroAction,
+                        onRydChanged = viewModel::setRydEnabled,
+                        onDeArrowChanged = viewModel::setDeArrowEnabled,
+                        onAutoCheckUpdatesChanged = viewModel::setAutoCheckUpdates,
+                        onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                        onImportNewPipeSubs = { importSubsLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onExportNewPipeSubs = { exportSubsLauncher.launch("yt-floss-newpipe-subscriptions.json") },
+                        onImportFullBackup = { importFullBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onExportFullBackup = { exportFullBackupLauncher.launch("yt-floss-full-backup.json") },
+                        onUpdateYtDlp = viewModel::updateYtDlp,
+                        onClearHistory = viewModel::clearHistory,
+                    )
 
-                            SubRoute.History -> BucketListScreen(
-                                title = "History",
-                                videos = history,
-                                emptySubtitle = "Videos you stream will appear here locally.",
-                                onBack = { subRoute = SubRoute.None },
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                                onClearAll = viewModel::clearHistory,
-                            )
+                    SubRoute.History -> BucketListScreen(
+                        title = "History",
+                        videos = history,
+                        emptySubtitle = "Videos you stream will appear here locally.",
+                        onBack = { subRoute = SubRoute.None },
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onDownloadClick = openDownloadWithPermission,
+                        onClearAll = viewModel::clearHistory,
+                    )
 
-                            SubRoute.WatchLater -> BucketListScreen(
-                                title = "Watch Later",
-                                videos = watchLater,
-                                emptySubtitle = "Save videos from any menu or player to watch later.",
-                                onBack = { subRoute = SubRoute.None },
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                    SubRoute.WatchLater -> BucketListScreen(
+                        title = "Watch Later",
+                        videos = watchLater,
+                        emptySubtitle = "Save videos from any menu or player to watch later.",
+                        onBack = { subRoute = SubRoute.None },
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            SubRoute.LikedVideos -> BucketListScreen(
-                                title = "Liked videos",
-                                videos = likedVideos,
-                                emptySubtitle = "Videos you like are stored privately on your device.",
-                                onBack = { subRoute = SubRoute.None },
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                    SubRoute.LikedVideos -> BucketListScreen(
+                        title = "Liked videos",
+                        videos = likedVideos,
+                        emptySubtitle = "Videos you like are stored privately on your device.",
+                        onBack = { subRoute = SubRoute.None },
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            SubRoute.LikedMusic -> BucketListScreen(
-                                title = "Liked music",
-                                videos = likedMusic,
-                                emptySubtitle = "Heart songs in the Music tab to save them here.",
-                                onBack = { subRoute = SubRoute.None },
-                                onVideoClick = { viewModel.playVideo(it, audioOnly = true) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                    SubRoute.LikedMusic -> BucketListScreen(
+                        title = "Liked music",
+                        videos = likedMusic,
+                        emptySubtitle = "Heart songs in the Music tab to save them here.",
+                        onBack = { subRoute = SubRoute.None },
+                        onVideoClick = { viewModel.playVideo(it, audioOnly = true, queueTracks = likedMusic) },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            SubRoute.SavedShorts -> BucketListScreen(
-                                title = "Saved Shorts",
-                                videos = savedShorts,
-                                emptySubtitle = "Bookmark Shorts to watch them anytime.",
-                                onBack = { subRoute = SubRoute.None },
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                    SubRoute.SavedShorts -> BucketListScreen(
+                        title = "Saved Shorts",
+                        videos = savedShorts,
+                        emptySubtitle = "Bookmark Shorts to watch them anytime.",
+                        onBack = { subRoute = SubRoute.None },
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            SubRoute.Playlists -> PlaylistsScreen(
-                                playlists = playlists,
-                                selectedPlaylist = selectedPlaylist,
-                                selectedPlaylistVideos = selectedPlaylistVideos,
-                                onBack = {
-                                    viewModel.selectPlaylist(null)
-                                    subRoute = SubRoute.None
-                                },
-                                onSelectPlaylist = viewModel::selectPlaylist,
-                                onCreatePlaylist = viewModel::createPlaylist,
-                                onDeletePlaylist = viewModel::deletePlaylist,
-                                onRemoveVideo = viewModel::removeFromPlaylist,
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                    SubRoute.Playlists -> PlaylistsScreen(
+                        playlists = playlists,
+                        selectedPlaylist = selectedPlaylist,
+                        selectedPlaylistVideos = selectedPlaylistVideos,
+                        onBack = {
+                            viewModel.selectPlaylist(null)
+                            subRoute = SubRoute.None
+                        },
+                        onSelectPlaylist = viewModel::selectPlaylist,
+                        onCreatePlaylist = viewModel::createPlaylist,
+                        onDeletePlaylist = viewModel::deletePlaylist,
+                        onRemoveVideo = viewModel::removeFromPlaylist,
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            is SubRoute.Channel -> ChannelScreen(
-                                channel = channelState.channel,
-                                isSubscribed = channelState.isSubscribed,
-                                isLoading = channelState.isLoading,
-                                errorMessage = channelState.errorMessage,
-                                onBack = { subRoute = SubRoute.None },
-                                onRetry = { viewModel.loadChannel(route.url) },
-                                onToggleSubscribe = viewModel::toggleSubscribeChannel,
-                                onVideoClick = { viewModel.playVideo(it) },
-                                onWatchLaterClick = {
-                                    viewModel.toggleSaved(
-                                        it,
-                                        MediaRepository.BUCKET_WATCH_LATER,
-                                        "Saved to Watch Later",
-                                        "Removed from Watch Later",
-                                    )
-                                },
-                                onDownloadClick = viewModel::openDownloadSheet,
-                            )
+                    is SubRoute.Channel -> ChannelScreen(
+                        channel = channelState.channel,
+                        isSubscribed = channelState.isSubscribed,
+                        isLoading = channelState.isLoading,
+                        errorMessage = channelState.errorMessage,
+                        onBack = { subRoute = SubRoute.None },
+                        onRetry = { viewModel.loadChannel(route.url) },
+                        onToggleSubscribe = viewModel::toggleSubscribeChannel,
+                        onVideoClick = { viewModel.playVideo(it) },
+                        onWatchLaterClick = {
+                            viewModel.toggleSaved(it, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
+                        },
+                        onDownloadClick = openDownloadWithPermission,
+                    )
 
-                            SubRoute.None -> when (activeTab) {
-                                BottomTab.HOME -> HomeScreen(
-                                    videos = homeState.items,
-                                    continueWatching = continueWatching,
-                                    selectedCategory = homeState.selectedCategory,
-                                    isLoading = homeState.isLoading,
-                                    errorMessage = homeState.errorMessage,
-                                    onCategorySelected = viewModel::loadHomeFeed,
-                                    onRefresh = { viewModel.loadHomeFeed(homeState.selectedCategory) },
-                                    onVideoClick = { viewModel.playVideo(it) },
-                                    onChannelClick = openChannel,
-                                    onWatchLaterClick = {
-                                        viewModel.toggleSaved(
-                                            it,
-                                            MediaRepository.BUCKET_WATCH_LATER,
-                                            "Saved to Watch Later",
-                                            "Removed from Watch Later",
-                                        )
-                                    },
-                                    onDownloadClick = viewModel::openDownloadSheet,
-                                    onDismissContinueWatching = viewModel::removeFromContinueWatching,
-                                    onHistoryClick = { subRoute = SubRoute.History },
-                                    onSearchClick = { subRoute = SubRoute.Search },
-                                    onDownloadsClick = { subRoute = SubRoute.Downloads },
-                                    onSettingsClick = { subRoute = SubRoute.Settings },
-                                )
+                    SubRoute.None -> when (activeTab) {
+                        BottomTab.HOME -> HomeScreen(
+                            videos = homeState.items,
+                            continueWatching = continueWatching,
+                            deArrowOverrides = deArrowOverrides,
+                            selectedCategory = homeState.selectedCategory,
+                            isLoading = homeState.isLoading,
+                            errorMessage = homeState.errorMessage,
+                            onCategorySelected = viewModel::loadHomeFeed,
+                            onRefresh = { viewModel.loadHomeFeed(homeState.selectedCategory) },
+                            onVideoClick = { viewModel.playVideo(it) },
+                            onChannelClick = openChannel,
+                            onWatchLaterClick = {
+                                viewModel.toggleSaved(it, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
+                            },
+                            onDownloadClick = openDownloadWithPermission,
+                            onDismissContinueWatching = viewModel::removeFromContinueWatching,
+                            onHistoryClick = { subRoute = SubRoute.History },
+                            onSearchClick = { subRoute = SubRoute.Search },
+                            onDownloadsClick = { subRoute = SubRoute.Downloads },
+                            onSettingsClick = { subRoute = SubRoute.Settings },
+                        )
 
-                                BottomTab.SHORTS -> ShortsScreen(
-                                    shorts = shortsState.items,
-                                    isLoading = shortsState.isLoading,
-                                    errorMessage = shortsState.errorMessage,
-                                    onRefresh = viewModel::loadShortsFeed,
-                                    onWatchClick = { viewModel.playVideo(it) },
-                                    onLikeShort = {
-                                        viewModel.toggleSaved(
-                                            it,
-                                            MediaRepository.BUCKET_LIKED_VIDEO,
-                                            "Liked Short",
-                                            "Removed like",
-                                        )
-                                    },
-                                    onSaveShort = {
-                                        viewModel.toggleSaved(
-                                            it,
-                                            MediaRepository.BUCKET_SAVED_SHORT,
-                                            "Saved Short",
-                                            "Removed Short",
-                                        )
-                                    },
-                                    onDownloadClick = viewModel::openDownloadSheet,
-                                )
+                        BottomTab.SHORTS -> ShortsScreen(
+                            shorts = shortsState.items,
+                            isLoading = shortsState.isLoading,
+                            errorMessage = shortsState.errorMessage,
+                            resolveStreamUrl = viewModel::resolveDirectShortUrl,
+                            onRefresh = viewModel::loadShortsFeed,
+                            onWatchClick = { viewModel.playVideo(it) },
+                            onLikeShort = { viewModel.toggleSaved(it, MediaRepository.BUCKET_LIKED_VIDEO, "Liked Short", "Removed like") },
+                            onSaveShort = { viewModel.toggleSaved(it, MediaRepository.BUCKET_SAVED_SHORT, "Saved Short", "Removed Short") },
+                            onDownloadClick = openDownloadWithPermission,
+                        )
 
-                                BottomTab.MUSIC -> MusicScreen(
-                                    tracks = musicState.items,
-                                    selectedMood = musicState.selectedCategory,
-                                    isLoading = musicState.isLoading,
-                                    errorMessage = musicState.errorMessage,
-                                    onMoodSelected = viewModel::loadMusicFeed,
-                                    onRefresh = { viewModel.loadMusicFeed(musicState.selectedCategory) },
-                                    onTrackClick = { viewModel.playVideo(it, audioOnly = true) },
-                                    onLikeMusic = {
-                                        viewModel.toggleSaved(
-                                            it,
-                                            MediaRepository.BUCKET_LIKED_MUSIC,
-                                            "Added to Liked music",
-                                            "Removed from Liked music",
-                                        )
-                                    },
-                                    onDownloadClick = viewModel::openDownloadSheet,
-                                    onSearchClick = { subRoute = SubRoute.Search },
-                                    onSettingsClick = { subRoute = SubRoute.Settings },
-                                )
+                        BottomTab.MUSIC -> MusicScreen(
+                            tracks = musicState.items,
+                            selectedMood = musicState.selectedCategory,
+                            isLoading = musicState.isLoading,
+                            errorMessage = musicState.errorMessage,
+                            onMoodSelected = viewModel::loadMusicFeed,
+                            onRefresh = { viewModel.loadMusicFeed(musicState.selectedCategory) },
+                            onTrackClick = { track ->
+                                viewModel.playVideo(track, expand = true, audioOnly = true, queueTracks = musicState.items)
+                            },
+                            onLikeMusic = { viewModel.toggleSaved(it, MediaRepository.BUCKET_LIKED_MUSIC, "Added to Liked music", "Removed from Liked music") },
+                            onDownloadClick = openDownloadWithPermission,
+                            onSearchClick = { subRoute = SubRoute.Search },
+                            onSettingsClick = { subRoute = SubRoute.Settings },
+                        )
 
-                                BottomTab.SUBS -> SubscriptionsScreen(
-                                    subscriptions = subscriptions,
-                                    feedVideos = subsFeed,
-                                    selectedChannelFilter = subsFilter,
-                                    isLoading = subsLoading,
-                                    onFilterSelected = viewModel::setSubsFilter,
-                                    onRefresh = viewModel::refreshSubscriptionsFeed,
-                                    onChannelClick = openChannel,
-                                    onVideoClick = { viewModel.playVideo(it) },
-                                    onWatchLaterClick = {
-                                        viewModel.toggleSaved(
-                                            it,
-                                            MediaRepository.BUCKET_WATCH_LATER,
-                                            "Saved to Watch Later",
-                                            "Removed from Watch Later",
-                                        )
-                                    },
-                                    onDownloadClick = viewModel::openDownloadSheet,
-                                    onSearchClick = { subRoute = SubRoute.Search },
-                                    onDownloadsClick = { subRoute = SubRoute.Downloads },
-                                    onSettingsClick = { subRoute = SubRoute.Settings },
-                                )
+                        BottomTab.SUBS -> SubscriptionsScreen(
+                            subscriptions = subscriptions,
+                            feedVideos = subsFeed,
+                            deArrowOverrides = deArrowOverrides,
+                            selectedChannelFilter = subsFilter,
+                            isLoading = subsLoading,
+                            onFilterSelected = viewModel::setSubsFilter,
+                            onRefresh = viewModel::refreshSubscriptionsFeed,
+                            onChannelClick = openChannel,
+                            onVideoClick = { viewModel.playVideo(it) },
+                            onWatchLaterClick = {
+                                viewModel.toggleSaved(it, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
+                            },
+                            onDownloadClick = openDownloadWithPermission,
+                            onSearchClick = { subRoute = SubRoute.Search },
+                            onDownloadsClick = { subRoute = SubRoute.Downloads },
+                            onSettingsClick = { subRoute = SubRoute.Settings },
+                        )
 
-                                BottomTab.LIBRARY -> LibraryScreen(
-                                    historyCount = historyCount,
-                                    playlistCount = playlistCount,
-                                    watchLaterCount = watchLaterCount,
-                                    likedVideosCount = likedVideosCount,
-                                    likedMusicCount = likedMusicCount,
-                                    downloadsCount = downloadsCount,
-                                    savedShortsCount = savedShortsCount,
-                                    activeEngine = settings.streamEngine,
-                                    ytDlpVersion = ytDlpVersion,
-                                    onHistoryClick = { subRoute = SubRoute.History },
-                                    onPlaylistsClick = { subRoute = SubRoute.Playlists },
-                                    onWatchLaterClick = { subRoute = SubRoute.WatchLater },
-                                    onLikedVideosClick = { subRoute = SubRoute.LikedVideos },
-                                    onLikedMusicClick = { subRoute = SubRoute.LikedMusic },
-                                    onDownloadsClick = { subRoute = SubRoute.Downloads },
-                                    onSavedShortsClick = { subRoute = SubRoute.SavedShorts },
-                                    onSettingsClick = { subRoute = SubRoute.Settings },
-                                )
-                            }
-                        }
+                        BottomTab.LIBRARY -> LibraryScreen(
+                            historyCount = historyCount,
+                            playlistCount = playlistCount,
+                            watchLaterCount = watchLaterCount,
+                            likedVideosCount = likedVideosCount,
+                            likedMusicCount = likedMusicCount,
+                            downloadsCount = downloadsCount,
+                            savedShortsCount = savedShortsCount,
+                            activeEngine = settings.streamEngine,
+                            ytDlpVersion = ytDlpVersion,
+                            tasteProfile = tasteProfile,
+                            onHistoryClick = { subRoute = SubRoute.History },
+                            onPlaylistsClick = { subRoute = SubRoute.Playlists },
+                            onWatchLaterClick = { subRoute = SubRoute.WatchLater },
+                            onLikedVideosClick = { subRoute = SubRoute.LikedVideos },
+                            onLikedMusicClick = { subRoute = SubRoute.LikedMusic },
+                            onDownloadsClick = { subRoute = SubRoute.Downloads },
+                            onSavedShortsClick = { subRoute = SubRoute.SavedShorts },
+                            onSettingsClick = { subRoute = SubRoute.Settings },
+                        )
+                    }
+                }
             }
         }
 
-        // Full-screen expandable Video Player overlay
+        // Full-screen Video Player overlay
         val activeVideo = playerState.video
         if (playerState.isExpanded && activeVideo != null) {
             PlayerScreen(
@@ -510,16 +531,24 @@ private fun YtFlossAppRoot(
                 details = playerState.details,
                 exoPlayer = viewModel.exoPlayer,
                 activeStreamUrl = playerState.activeStreamUrl,
+                activeSubtitle = playerState.activeSubtitle,
+                positionMs = playerState.positionMs,
+                durationMs = playerState.durationMs,
                 isLoading = playerState.isLoading,
                 errorMessage = playerState.errorMessage,
                 isLiked = playerState.isLiked,
                 isWatchLater = playerState.isWatchLater,
                 isSubscribed = playerState.isSubscribed,
+                sponsorSegments = playerState.sponsorSegments,
+                pendingManualSkip = playerState.pendingManualSkip,
+                rydDislikeCount = playerState.rydDislikeCount,
                 comments = playerState.comments,
                 isLoadingComments = playerState.isLoadingComments,
                 onBack = viewModel::collapsePlayer,
                 onEnterPip = onEnterPip,
-                onSelectStreamUrl = viewModel::selectStreamUrl,
+                onSelectQuality = viewModel::selectStreamQuality,
+                onSelectSubtitle = viewModel::selectSubtitle,
+                onSkipPendingSponsor = viewModel::skipPendingSponsor,
                 onSwitchEngine = { eng -> viewModel.playVideo(activeVideo, expand = true, overrideEngine = eng) },
                 onToggleLike = {
                     val bucket = if (activeVideo.isMusic) MediaRepository.BUCKET_LIKED_MUSIC else MediaRepository.BUCKET_LIKED_VIDEO
@@ -528,8 +557,9 @@ private fun YtFlossAppRoot(
                 onToggleWatchLater = {
                     viewModel.toggleSaved(activeVideo, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
                 },
+                onOpenSaveDialog = { showSaveDialog = true },
                 onToggleSubscribe = viewModel::toggleSubscribeCurrentVideo,
-                onOpenDownload = viewModel::openDownloadSheet,
+                onOpenDownload = openDownloadWithPermission,
                 onLoadComments = viewModel::loadCommentsForCurrentVideo,
                 onChannelClick = openChannel,
                 onRelatedClick = { viewModel.playVideo(it) },
@@ -537,7 +567,49 @@ private fun YtFlossAppRoot(
             )
         }
 
-        // Dual-engine Download Modal Sheet (yt-dlp + FFmpeg / NewPipe Direct)
+        // Dedicated full-screen Music Player with Queue & Synced LRCLIB Lyrics
+        if (playerState.isMusicExpanded && activeVideo != null) {
+            MusicPlayerScreen(
+                track = activeVideo,
+                isPlaying = playerState.isPlaying,
+                isLoading = playerState.isLoading,
+                positionMs = playerState.positionMs,
+                durationMs = playerState.durationMs,
+                isLiked = playerState.isLiked,
+                queueState = queueState,
+                lyrics = playerState.lyrics,
+                isLoadingLyrics = playerState.isLoadingLyrics,
+                onCollapse = viewModel::collapsePlayer,
+                onTogglePlay = viewModel::togglePlayPause,
+                onSeek = viewModel::seekTo,
+                onNext = viewModel::playNextInQueue,
+                onPrevious = viewModel::playPreviousInQueue,
+                onToggleShuffle = viewModel::toggleShuffle,
+                onCycleRepeat = viewModel::cycleRepeatMode,
+                onToggleLike = {
+                    viewModel.toggleSaved(activeVideo, MediaRepository.BUCKET_LIKED_MUSIC, "Added to Liked music", "Removed from Liked music")
+                },
+                onDownload = { openDownloadWithPermission(activeVideo) },
+                onSelectQueueTrack = { viewModel.playVideo(it, expand = true, audioOnly = true) },
+                onMoveQueueItem = viewModel::moveQueueItem,
+                onRemoveQueueItem = viewModel::removeFromQueue,
+            )
+        }
+
+        if (showSaveDialog && activeVideo != null) {
+            SaveToPlaylistDialog(
+                video = activeVideo,
+                playlists = playlists,
+                isWatchLater = playerState.isWatchLater,
+                onToggleWatchLater = {
+                    viewModel.toggleSaved(activeVideo, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
+                },
+                onAddToPlaylist = { pl -> viewModel.addToPlaylist(pl, activeVideo) },
+                onCreatePlaylist = viewModel::createPlaylist,
+                onDismiss = { showSaveDialog = false },
+            )
+        }
+
         downloadSheetVideo?.let { vid ->
             DownloadBottomSheet(
                 video = vid,

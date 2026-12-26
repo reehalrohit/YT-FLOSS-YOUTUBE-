@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -34,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,12 +58,16 @@ import io.github.ytfloss.util.Formatters
 fun SearchScreen(
     query: String,
     results: List<VideoItem>,
+    suggestions: List<String> = emptyList(),
+    searchHistory: List<String> = emptyList(),
     selectedFilter: String,
     isLoading: Boolean,
     errorMessage: String?,
     onQueryChange: (String) -> Unit,
     onSearch: (String, String) -> Unit,
     onFilterChange: (String) -> Unit,
+    onDeleteHistoryItem: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     onBack: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
@@ -70,9 +77,7 @@ fun SearchScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -88,11 +93,7 @@ fun SearchScreen(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (localQuery.isEmpty()) {
-                    Text(
-                        text = "Search YouTube or paste a link…",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text("Search YouTube or paste a link…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 BasicTextField(
                     value = localQuery,
@@ -101,14 +102,10 @@ fun SearchScreen(
                         onQueryChange(it)
                     },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onBackground,
-                    ),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onBackground),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { onSearch(localQuery, selectedFilter) },
-                    ),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch(localQuery, selectedFilter) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -116,9 +113,7 @@ fun SearchScreen(
                 IconButton(onClick = {
                     localQuery = ""
                     onQueryChange("")
-                }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Clear")
-                }
+                }) { Icon(Icons.Outlined.Close, contentDescription = "Clear") }
             } else {
                 IconButton(onClick = { onSearch(localQuery, selectedFilter) }) {
                     Icon(Icons.Outlined.Search, contentDescription = "Search")
@@ -135,7 +130,6 @@ fun SearchScreen(
             },
         )
 
-        // Direct YouTube URL detection banner (stream or download with NewPipe/yt-dlp)
         if (detectedId != null) {
             val cleanUrl = "https://www.youtube.com/watch?v=$detectedId"
             val directItem = VideoItem(
@@ -148,33 +142,22 @@ fun SearchScreen(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Link, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "YouTube link detected",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
+                        Text("YouTube link detected", style = MaterialTheme.typography.titleSmall)
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { onVideoClick(directItem) },
-                            modifier = Modifier.weight(1f),
-                        ) {
+                        Button(onClick = { onVideoClick(directItem) }, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Outlined.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("Stream")
                         }
-                        OutlinedButton(
-                            onClick = { onDownloadClick(directItem) },
-                            modifier = Modifier.weight(1f),
-                        ) {
+                        OutlinedButton(onClick = { onDownloadClick(directItem) }, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Outlined.Download, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("Download")
@@ -184,40 +167,86 @@ fun SearchScreen(
             }
         }
 
+        // Live autocomplete suggestions from NewPipeExtractor
+        if (suggestions.isNotEmpty() && !isLoading) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(suggestions) { sug ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                localQuery = sug
+                                onSearch(sug, selectedFilter)
+                            }
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Text(sug, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            return
+        }
+
         when {
-            isLoading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+
+            errorMessage != null -> EmptyStatePanel(
+                title = "Search failed",
+                subtitle = errorMessage,
+                action = { Button(onClick = { onSearch(localQuery, selectedFilter) }) { Text("Retry") } },
+            )
+
+            results.isEmpty() -> {
+                if (searchHistory.isNotEmpty() && localQuery.isBlank()) {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+                        item(key = "hist_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Recent searches", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                TextButton(onClick = onClearHistory) { Text("Clear") }
+                            }
+                        }
+                        items(searchHistory, key = { it }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        localQuery = item
+                                        onSearch(item, selectedFilter)
+                                    }
+                                    .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(14.dp))
+                                Text(item, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { onDeleteHistoryItem(item) }) {
+                                    Icon(Icons.Outlined.Close, "Remove", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    EmptyStatePanel(
+                        title = "Search privately",
+                        subtitle = "Suggestions and results are fetched directly via NewPipeExtractor — no Google account or tracking.",
+                    )
                 }
             }
 
-            errorMessage != null -> {
-                EmptyStatePanel(
-                    title = "Search failed",
-                    subtitle = errorMessage,
-                    action = { Button(onClick = { onSearch(localQuery, selectedFilter) }) { Text("Retry") } },
-                )
-            }
-
-            results.isEmpty() -> {
-                EmptyStatePanel(
-                    title = "Search privately",
-                    subtitle = "Results are fetched directly via NewPipeExtractor — no Google account or history tracking.",
-                )
-            }
-
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 6.dp),
-                ) {
-                    items(results, key = { it.id }) { video ->
-                        CompactVideoRow(
-                            video = video,
-                            onClick = { onVideoClick(video) },
-                            onDownloadClick = { onDownloadClick(video) },
-                        )
-                    }
+            else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
+                items(results, key = { it.id }) { video ->
+                    CompactVideoRow(video = video, onClick = { onVideoClick(video) }, onDownloadClick = { onDownloadClick(video) })
                 }
             }
         }

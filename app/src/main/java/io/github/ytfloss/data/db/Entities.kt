@@ -90,3 +90,9 @@ data class DownloadEntity(
     val errorMessage: String? = null,
     @ColumnInfo(defaultValue = "0") val createdAt: Long = System.currentTimeMillis(),
 )
+
+@Entity(tableName = "search_history")
+data class SearchHistoryEntity(
+    @PrimaryKey val query: String,
+    val searchedAt: Long = System.currentTimeMillis(),
+)

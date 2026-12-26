@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import io.github.ytfloss.data.community.TasteProfileSummary
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.ui.components.FlowBrandTopBar
 
@@ -53,6 +54,7 @@ fun LibraryScreen(
     savedShortsCount: Int,
     activeEngine: StreamEngine,
     ytDlpVersion: String?,
+    tasteProfile: TasteProfileSummary = TasteProfileSummary(emptyList(), emptyList(), 0),
     onHistoryClick: () -> Unit,
     onPlaylistsClick: () -> Unit,
     onWatchLaterClick: () -> Unit,
@@ -73,7 +75,6 @@ fun LibraryScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
-            // Flow-style hero banner card at top (Engine Status card)
             item(key = "engine_banner") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -102,11 +103,7 @@ fun LibraryScreen(
                         }
                         Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Dual Engine Ready",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
+                            Text("Dual Engine Ready", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "Stream: ${activeEngine.shortLabel} • NewPipe v0.26.5 • yt-dlp ${ytDlpVersion ?: "bundled"}",
@@ -114,11 +111,31 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            if (tasteProfile.totalSignals > 0) {
+                item(key = "your_taste_card") {
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Your Taste (100% On-Device)", style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(4.dp))
+                            val channels = tasteProfile.topChannels.take(3).joinToString(", ") { it.first }
+                            val topics = tasteProfile.topTopics.take(5).joinToString(" • ") { it.first }
+                            if (channels.isNotBlank()) {
+                                Text("Top channels: $channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (topics.isNotBlank()) {
+                                Text("Topics: $topics", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

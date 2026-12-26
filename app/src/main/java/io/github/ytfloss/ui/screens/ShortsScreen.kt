@@ -1,5 +1,6 @@
 package io.github.ytfloss.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -26,10 +29,17 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,18 +51,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.ui.components.ChannelAvatar
 import io.github.ytfloss.ui.components.EmptyStatePanel
 import io.github.ytfloss.util.Formatters
-import android.content.Intent
 
 @Composable
 fun ShortsScreen(
     shorts: List<VideoItem>,
     isLoading: Boolean,
     errorMessage: String?,
+    resolveStreamUrl: suspend (VideoItem) -> String?,
     onRefresh: () -> Unit,
     onWatchClick: (VideoItem) -> Unit,
     onLikeShort: (VideoItem) -> Unit,
@@ -60,6 +79,29 @@ fun ShortsScreen(
     onDownloadClick: (VideoItem) -> Unit,
 ) {
     val context = LocalContext.current
+    var isMuted by remember { mutableStateOf(false) }
+
+    // Recycled lightweight inline ExoPlayer for active Short page
+    val shortPlayer = remember {
+        val dsFactory = OkHttpDataSource.Factory(OkHttpNewPipeDownloader.defaultClient())
+            .setUserAgent(OkHttpNewPipeDownloader.USER_AGENT)
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+            }
+    }
+
+    LaunchedEffect(isMuted) {
+        shortPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            shortPlayer.release()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -94,15 +136,40 @@ fun ShortsScreen(
 
             else -> {
                 val pagerState = rememberPagerState(pageCount = { shorts.size })
+                var pausedManually by remember(pagerState.currentPage) { mutableStateOf(false) }
+                var activeStreamLoaded by remember(pagerState.currentPage) { mutableStateOf(false) }
+
+                LaunchedEffect(pagerState.currentPage, shorts) {
+                    val active = shorts.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+                    shortPlayer.stop()
+                    activeStreamLoaded = false
+                    val url = resolveStreamUrl(active)
+                    if (!url.isNullOrBlank()) {
+                        shortPlayer.setMediaItem(MediaItem.fromUri(url))
+                        shortPlayer.prepare()
+                        shortPlayer.playWhenReady = !pausedManually
+                        activeStreamLoaded = true
+                    }
+                }
+
                 VerticalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                 ) { index ->
                     val item = shorts[index]
+                    val isCurrent = index == pagerState.currentPage
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { onWatchClick(item) },
+                            .clickable {
+                                if (isCurrent && activeStreamLoaded) {
+                                    pausedManually = !pausedManually
+                                    if (pausedManually) shortPlayer.pause() else shortPlayer.play()
+                                } else {
+                                    onWatchClick(item)
+                                }
+                            },
                     ) {
                         AsyncImage(
                             model = item.thumbnailUrl,
@@ -111,7 +178,22 @@ fun ShortsScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // Bottom gradient scrim for crisp readability
+                        if (isCurrent && activeStreamLoaded) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        player = shortPlayer
+                                    }
+                                },
+                                update = { view ->
+                                    if (view.player !== shortPlayer) view.player = shortPlayer
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -119,30 +201,31 @@ fun ShortsScreen(
                                     Brush.verticalGradient(
                                         0f to Color.Black.copy(alpha = 0.35f),
                                         0.35f to Color.Transparent,
-                                        0.7f to Color.Black.copy(alpha = 0.35f),
+                                        0.72f to Color.Black.copy(alpha = 0.3f),
                                         1f to Color.Black.copy(alpha = 0.88f),
                                     ),
                                 ),
                         )
 
-                        // Center play hint
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
-                                contentDescription = "Play short",
-                                tint = Color.White,
-                                modifier = Modifier.size(38.dp),
-                            )
+                        if (pausedManually && isCurrent) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.5f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PlayArrow,
+                                    contentDescription = "Resume",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(38.dp),
+                                )
+                            }
                         }
 
-                        // Right action rail (matches Flow Shorts layout)
+                        // Right action rail
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -150,32 +233,16 @@ fun ShortsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            ShortActionButton(
-                                icon = Icons.Outlined.ThumbUp,
-                                label = "Like",
-                                onClick = { onLikeShort(item) },
-                            )
-                            ShortActionButton(
-                                icon = Icons.Outlined.BookmarkBorder,
-                                label = "Save",
-                                onClick = { onSaveShort(item) },
-                            )
-                            ShortActionButton(
-                                icon = Icons.Outlined.Download,
-                                label = "Save file",
-                                onClick = { onDownloadClick(item) },
-                            )
-                            ShortActionButton(
-                                icon = Icons.Outlined.Share,
-                                label = "Share",
-                                onClick = {
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, item.url)
-                                    }
-                                    context.startActivity(Intent.createChooser(send, "Share Short"))
-                                },
-                            )
+                            ShortActionButton(Icons.Outlined.ThumbUp, "Like") { onLikeShort(item) }
+                            ShortActionButton(Icons.Outlined.BookmarkBorder, "Save") { onSaveShort(item) }
+                            ShortActionButton(Icons.Outlined.Download, "Save file") { onDownloadClick(item) }
+                            ShortActionButton(Icons.Outlined.Share, "Share") {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, item.url)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share Short"))
+                            }
                         }
 
                         // Bottom info block
@@ -226,18 +293,9 @@ fun ShortsScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.PlayArrow,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "Watch in player",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                    )
+                                    Text("Full player", style = MaterialTheme.typography.labelLarge, color = Color.White)
                                 }
                             }
                         }
@@ -246,14 +304,33 @@ fun ShortsScreen(
             }
         }
 
-        Text(
-            text = "Shorts",
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
+        // Top overlay with title and mute toggle
+        Row(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        )
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Shorts",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { isMuted = !isMuted },
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                    contentDescription = if (isMuted) "Unmute" else "Mute",
+                    tint = Color.White,
+                )
+            }
+        }
     }
 }
 
@@ -274,18 +351,9 @@ private fun ShortActionButton(
                 .background(Color.Black.copy(alpha = 0.42f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp),
-            )
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.height(3.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-        )
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White)
     }
 }

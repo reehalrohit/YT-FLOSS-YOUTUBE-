@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import io.github.ytfloss.data.community.CommunityApis
+import io.github.ytfloss.data.community.LrclibClient
+import io.github.ytfloss.data.community.UpdateChecker
 import io.github.ytfloss.data.db.AppDatabase
 import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.data.extractor.NewPipeEngine
@@ -28,6 +30,10 @@ class YtFlossApplication : Application() {
         private set
     lateinit var communityApis: CommunityApis
         private set
+    lateinit var lrclibClient: LrclibClient
+        private set
+    lateinit var updateChecker: UpdateChecker
+        private set
     lateinit var mediaRepository: MediaRepository
         private set
 
@@ -40,6 +46,8 @@ class YtFlossApplication : Application() {
         newPipeEngine = NewPipeEngine()
         ytDlpEngine = YtDlpEngine(this)
         communityApis = CommunityApis()
+        lrclibClient = LrclibClient()
+        updateChecker = UpdateChecker()
         mediaRepository = MediaRepository(
             context = this,
             newPipeEngine = newPipeEngine,

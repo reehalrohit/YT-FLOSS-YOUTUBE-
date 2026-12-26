@@ -29,6 +29,9 @@ interface WatchHistoryDao {
     @Query("DELETE FROM watch_history WHERE videoId = :videoId")
     suspend fun deleteById(videoId: String)
 
+    @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
+    suspend fun getAllSnapshot(): List<WatchHistoryEntity>
+
     @Query("DELETE FROM watch_history")
     suspend fun clearAll()
 }
@@ -37,6 +40,9 @@ interface WatchHistoryDao {
 interface SubscriptionDao {
     @Query("SELECT * FROM subscriptions ORDER BY subscribedAt DESC")
     fun observeAll(): Flow<List<SubscriptionEntity>>
+
+    @Query("SELECT * FROM subscriptions ORDER BY subscribedAt DESC")
+    suspend fun getAllSnapshot(): List<SubscriptionEntity>
 
     @Query("SELECT EXISTS(SELECT 1 FROM subscriptions WHERE channelUrl = :channelUrl)")
     fun observeIsSubscribed(channelUrl: String): Flow<Boolean>
@@ -52,6 +58,9 @@ interface SubscriptionDao {
 interface SavedVideoDao {
     @Query("SELECT * FROM saved_videos WHERE bucket = :bucket ORDER BY savedAt DESC")
     fun observeBucket(bucket: String): Flow<List<SavedVideoEntity>>
+
+    @Query("SELECT * FROM saved_videos ORDER BY savedAt DESC")
+    suspend fun getAllSnapshot(): List<SavedVideoEntity>
 
     @Query("SELECT COUNT(*) FROM saved_videos WHERE bucket = :bucket")
     fun observeBucketCount(bucket: String): Flow<Int>
@@ -74,11 +83,17 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun getPlaylistsSnapshot(): List<PlaylistEntity>
+
     @Query("SELECT COUNT(*) FROM playlists")
     fun observePlaylistCount(): Flow<Int>
 
     @Query("SELECT * FROM playlist_items WHERE playlistId = :playlistId ORDER BY addedAt DESC")
     fun observeItems(playlistId: Long): Flow<List<PlaylistItemEntity>>
+
+    @Query("SELECT * FROM playlist_items WHERE playlistId = :playlistId ORDER BY addedAt DESC")
+    suspend fun getItemsSnapshot(playlistId: Long): List<PlaylistItemEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun createPlaylist(playlist: PlaylistEntity): Long
@@ -116,4 +131,19 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
+}
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 20")
+    fun observeRecent(): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history WHERE query = :query")
+    suspend fun delete(query: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearAll()
 }

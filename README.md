@@ -28,6 +28,7 @@
 
   <p>
     <a href="https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-/releases/latest"><b>Download APK</b></a> ·
+    <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-/"><b>Obtainium</b></a> ·
     <a href="#features"><b>Features</b></a> ·
     <a href="#tech-stack"><b>Tech Stack</b></a> ·
     <a href="#building-locally"><b>Build</b></a> ·

@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.ytfloss.data.community.DeArrowOverride
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.ui.components.ContinueWatchingCard
 import io.github.ytfloss.ui.components.EmptyStatePanel
@@ -41,6 +42,7 @@ import io.github.ytfloss.ui.components.VideoFeedCard
 
 private val HOME_CHIPS = listOf(
     "All",
+    "For You",
     "Tech",
     "AI",
     "Music",
@@ -56,6 +58,7 @@ private val HOME_CHIPS = listOf(
 fun HomeScreen(
     videos: List<VideoItem>,
     continueWatching: List<Pair<VideoItem, Long>>,
+    deArrowOverrides: Map<String, DeArrowOverride> = emptyMap(),
     selectedCategory: String,
     isLoading: Boolean,
     errorMessage: String?,
@@ -125,8 +128,12 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
                     ) {
-                        val firstVideo = videos.firstOrNull()
-                        if (firstVideo != null) {
+                        val firstRaw = videos.firstOrNull()
+                        if (firstRaw != null) {
+                            val ov = deArrowOverrides[firstRaw.id]
+                            val firstVideo = if (ov != null) {
+                                firstRaw.copy(title = ov.title ?: firstRaw.title, thumbnailUrl = ov.thumbnailUrl ?: firstRaw.thumbnailUrl)
+                            } else firstRaw
                             item(key = "hero_${firstVideo.id}") {
                                 VideoFeedCard(
                                     video = firstVideo,
@@ -199,7 +206,11 @@ fun HomeScreen(
                             }
                         }
 
-                        items(videos.drop(1), key = { it.id }) { video ->
+                        items(videos.drop(1), key = { it.id }) { raw ->
+                            val ov = deArrowOverrides[raw.id]
+                            val video = if (ov != null) {
+                                raw.copy(title = ov.title ?: raw.title, thumbnailUrl = ov.thumbnailUrl ?: raw.thumbnailUrl)
+                            } else raw
                             VideoFeedCard(
                                 video = video,
                                 onClick = { onVideoClick(video) },

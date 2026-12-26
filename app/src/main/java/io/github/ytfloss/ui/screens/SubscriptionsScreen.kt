@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.ytfloss.data.community.DeArrowOverride
 import io.github.ytfloss.data.db.SubscriptionEntity
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.ui.components.ChannelAvatar
@@ -35,6 +36,7 @@ import io.github.ytfloss.ui.components.VideoFeedCard
 fun SubscriptionsScreen(
     subscriptions: List<SubscriptionEntity>,
     feedVideos: List<VideoItem>,
+    deArrowOverrides: Map<String, DeArrowOverride> = emptyMap(),
     selectedChannelFilter: String,
     isLoading: Boolean,
     onFilterSelected: (String) -> Unit,
@@ -147,7 +149,11 @@ fun SubscriptionsScreen(
                         )
                     }
                 } else {
-                    items(filtered, key = { it.id }) { video ->
+                    items(filtered, key = { it.id }) { raw ->
+                        val ov = deArrowOverrides[raw.id]
+                        val video = if (ov != null) {
+                            raw.copy(title = ov.title ?: raw.title, thumbnailUrl = ov.thumbnailUrl ?: raw.thumbnailUrl)
+                        } else raw
                         VideoFeedCard(
                             video = video,
                             onClick = { onVideoClick(video) },

@@ -1,0 +1,243 @@
+package io.github.ytfloss.data.download
+
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Environment
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import io.github.ytfloss.R
+import io.github.ytfloss.YtFlossApplication
+import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
+import io.github.ytfloss.data.model.DownloadEngine
+import io.github.ytfloss.data.model.DownloadMode
+import io.github.ytfloss.data.model.DownloadStatus
+import io.github.ytfloss.util.Formatters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Resilient foreground WorkManager worker executing yt-dlp (+ FFmpeg) or
+ * NewPipe Direct HTTP downloads with live notification progress updates.
+ */
+class DownloadWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    private val app = appContext.applicationContext as YtFlossApplication
+    private val notificationManager =
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    override suspend fun doWork(): Result {
+        val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
+        val url = inputData.getString(KEY_URL) ?: return Result.failure()
+        val title = inputData.getString(KEY_TITLE).orEmpty()
+        val mode = runCatching { DownloadMode.valueOf(inputData.getString(KEY_MODE).orEmpty()) }
+            .getOrDefault(DownloadMode.VIDEO)
+        val qualityLabel = inputData.getString(KEY_QUALITY) ?: "720p"
+        val engine = runCatching { DownloadEngine.valueOf(inputData.getString(KEY_ENGINE).orEmpty()) }
+            .getOrDefault(DownloadEngine.YTDLP)
+        val embedSubs = inputData.getBoolean(KEY_EMBED_SUBS, true)
+        val notificationId = taskId.hashCode() and 0x7fffffff
+
+        val dao = app.database.downloadDao()
+        setForeground(createForegroundInfo(notificationId, title, 0))
+        dao.updateState(taskId, DownloadStatus.RUNNING.name, 0.02f, -1L, null, null)
+
+        return try {
+            val result = when (engine) {
+                DownloadEngine.YTDLP -> app.ytDlpEngine.download(
+                    processId = taskId,
+                    url = url,
+                    title = title,
+                    mode = mode,
+                    qualityLabel = qualityLabel,
+                    embedSubtitles = embedSubs,
+                ) { progress, eta ->
+                    val pct = (progress * 100).toInt().coerceIn(0, 100)
+                    notifyProgress(notificationId, title, pct, Formatters.formatEta(eta))
+                    // Best-effort DB update on coroutine
+                    kotlinx.coroutines.runBlocking {
+                        dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, eta, null, null)
+                    }
+                }
+
+                DownloadEngine.NEWPIPE -> downloadViaNewPipe(url, title, mode, qualityLabel) { progress ->
+                    val pct = (progress * 100).toInt().coerceIn(0, 100)
+                    notifyProgress(notificationId, title, pct, "")
+                    kotlinx.coroutines.runBlocking {
+                        dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, -1L, null, null)
+                    }
+                }
+            }
+
+            result.onSuccess { path ->
+                dao.updateState(taskId, DownloadStatus.COMPLETED.name, 1f, 0L, path, null)
+                notifyCompleted(notificationId, title, success = true)
+            }.onFailure { err ->
+                dao.updateState(taskId, DownloadStatus.FAILED.name, 0f, -1L, null, err.message ?: "Download failed")
+                notifyCompleted(notificationId, title, success = false, error = err.message)
+            }
+
+            if (result.isSuccess) Result.success() else Result.failure()
+        } catch (_: CancellationException) {
+            app.ytDlpEngine.cancel(taskId)
+            dao.updateState(taskId, DownloadStatus.CANCELLED.name, 0f, -1L, null, null)
+            notificationManager.cancel(notificationId)
+            Result.failure()
+        }
+    }
+
+    private suspend fun downloadViaNewPipe(
+        url: String,
+        title: String,
+        mode: DownloadMode,
+        qualityLabel: String,
+        onProgress: (Float) -> Unit,
+    ): kotlin.Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val details = app.newPipeEngine.getStreamDetails(url)
+            val maxHeight = qualityLabel.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 720
+            val stream = if (mode == DownloadMode.AUDIO) {
+                details.audioStreams.maxByOrNull { it.bitrateKbps }
+                    ?: error("No audio stream found by NewPipe")
+            } else {
+                val muxed = details.videoStreams.filter { !it.isVideoOnly }
+                muxed.filter { it.height in 1..maxHeight }.maxByOrNull { it.height }
+                    ?: muxed.maxByOrNull { it.height }
+                    ?: error("No muxed video stream found; try yt-dlp + FFmpeg for adaptive HD merging")
+            }
+
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "YTFloss",
+            ).apply { if (!exists() && !mkdirs()) error("Cannot create Downloads/YTFloss folder") }
+
+            val ext = stream.format.lowercase().ifBlank { if (mode == DownloadMode.AUDIO) "m4a" else "mp4" }
+            val outFile = File(dir, "${Formatters.sanitizeFileName(title)}.$ext")
+            val client = OkHttpNewPipeDownloader.defaultClient()
+            val req = Request.Builder()
+                .url(stream.url)
+                .header("User-Agent", OkHttpNewPipeDownloader.USER_AGENT)
+                .build()
+
+            client.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                val body = response.body ?: error("Empty response body")
+                val total = body.contentLength()
+                var downloaded = 0L
+                var lastReport = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            if (isStopped) throw CancellationException()
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (total > 0 && (downloaded - lastReport > 128 * 1024 || downloaded == total)) {
+                                lastReport = downloaded
+                                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                    }
+                }
+            }
+            outFile.absolutePath
+        }
+    }
+
+    private fun createForegroundInfo(notificationId: Int, title: String, pct: Int): ForegroundInfo {
+        val notification = NotificationCompat.Builder(applicationContext, YtFlossApplication.CHANNEL_DOWNLOADS)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title.ifBlank { "Downloading media" })
+            .setContentText("Preparing download…")
+            .setProgress(100, pct, pct == 0)
+            .setOngoing(true)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(notificationId, notification)
+        }
+    }
+
+    private fun notifyProgress(notificationId: Int, title: String, pct: Int, eta: String) {
+        val text = if (eta.isNotBlank()) "$pct% • $eta" else "$pct%"
+        val notification = NotificationCompat.Builder(applicationContext, YtFlossApplication.CHANNEL_DOWNLOADS)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setProgress(100, pct, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        runCatching { notificationManager.notify(notificationId, notification) }
+    }
+
+    private fun notifyCompleted(notificationId: Int, title: String, success: Boolean, error: String? = null) {
+        val notification = NotificationCompat.Builder(applicationContext, YtFlossApplication.CHANNEL_DOWNLOADS)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(if (success) "Downloaded: $title" else "Download failed: $title")
+            .setContentText(if (success) "Saved to Downloads/YTFloss" else (error ?: "Unknown error"))
+            .setAutoCancel(true)
+            .build()
+        runCatching { notificationManager.notify(notificationId, notification) }
+    }
+
+    companion object {
+        const val KEY_TASK_ID = "task_id"
+        const val KEY_URL = "url"
+        const val KEY_TITLE = "title"
+        const val KEY_MODE = "mode"
+        const val KEY_QUALITY = "quality"
+        const val KEY_ENGINE = "engine"
+        const val KEY_EMBED_SUBS = "embed_subs"
+
+        fun enqueue(
+            context: Context,
+            taskId: String,
+            url: String,
+            title: String,
+            mode: DownloadMode,
+            qualityLabel: String,
+            engine: DownloadEngine,
+            embedSubs: Boolean,
+        ) {
+            val data = Data.Builder()
+                .putString(KEY_TASK_ID, taskId)
+                .putString(KEY_URL, url)
+                .putString(KEY_TITLE, title)
+                .putString(KEY_MODE, mode.name)
+                .putString(KEY_QUALITY, qualityLabel)
+                .putString(KEY_ENGINE, engine.name)
+                .putBoolean(KEY_EMBED_SUBS, embedSubs)
+                .build()
+            val req = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setInputData(data)
+                .addTag("download_$taskId")
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "download_$taskId",
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
+        }
+
+        fun cancel(context: Context, taskId: String) {
+            WorkManager.getInstance(context).cancelUniqueWork("download_$taskId")
+        }
+    }
+}

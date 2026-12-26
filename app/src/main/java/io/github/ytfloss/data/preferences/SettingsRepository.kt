@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ytfloss.data.model.DownloadEngine
+import io.github.ytfloss.data.model.SponsorAction
 import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.ThemeOption
 import kotlinx.coroutines.flow.Flow
@@ -23,10 +24,21 @@ data class UserSettings(
     val backgroundPlayback: Boolean = true,
     val autoPlayNext: Boolean = true,
     val sponsorBlockEnabled: Boolean = true,
+    val sponsorActionMode: SponsorAction = SponsorAction.AUTO_SKIP,
+    val sponsorIntroAction: SponsorAction = SponsorAction.MANUAL_PROMPT,
     val rydEnabled: Boolean = true,
     val deArrowEnabled: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
     val theme: ThemeOption = ThemeOption.OLED_BLACK,
-)
+) {
+    fun actionForCategory(category: String): SponsorAction {
+        if (!sponsorBlockEnabled) return SponsorAction.OFF
+        return when (category) {
+            "intro", "outro", "preview", "interaction" -> sponsorIntroAction
+            else -> sponsorActionMode
+        }
+    }
+}
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
@@ -38,8 +50,11 @@ class SettingsRepository(private val context: Context) {
         val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
         val SPONSOR_BLOCK = booleanPreferencesKey("sponsor_block_enabled")
+        val SPONSOR_ACTION = stringPreferencesKey("sponsor_action_mode")
+        val SPONSOR_INTRO_ACTION = stringPreferencesKey("sponsor_intro_action")
         val RYD = booleanPreferencesKey("ryd_enabled")
         val DEARROW = booleanPreferencesKey("dearrow_enabled")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val THEME = stringPreferencesKey("theme")
     }
 
@@ -57,8 +72,15 @@ class SettingsRepository(private val context: Context) {
             backgroundPlayback = prefs[Keys.BACKGROUND_PLAYBACK] ?: true,
             autoPlayNext = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
             sponsorBlockEnabled = prefs[Keys.SPONSOR_BLOCK] ?: true,
+            sponsorActionMode = prefs[Keys.SPONSOR_ACTION]
+                ?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() }
+                ?: SponsorAction.AUTO_SKIP,
+            sponsorIntroAction = prefs[Keys.SPONSOR_INTRO_ACTION]
+                ?.let { runCatching { SponsorAction.valueOf(it) }.getOrNull() }
+                ?: SponsorAction.MANUAL_PROMPT,
             rydEnabled = prefs[Keys.RYD] ?: true,
             deArrowEnabled = prefs[Keys.DEARROW] ?: false,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             theme = prefs[Keys.THEME]
                 ?.let { id -> ThemeOption.entries.firstOrNull { it.id == id } }
                 ?: ThemeOption.OLED_BLACK,
@@ -97,12 +119,24 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SPONSOR_BLOCK] = enabled }
     }
 
+    suspend fun setSponsorActionMode(action: SponsorAction) {
+        context.dataStore.edit { it[Keys.SPONSOR_ACTION] = action.name }
+    }
+
+    suspend fun setSponsorIntroAction(action: SponsorAction) {
+        context.dataStore.edit { it[Keys.SPONSOR_INTRO_ACTION] = action.name }
+    }
+
     suspend fun setRydEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.RYD] = enabled }
     }
 
     suspend fun setDeArrowEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DEARROW] = enabled }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
     }
 
     suspend fun setTheme(theme: ThemeOption) {
