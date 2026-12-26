@@ -61,4 +61,25 @@ class UserControlHelpersTest {
         assertEquals("14:05", UserControlHelpers.formatSleepCountdown((14 * 60 + 5) * 1000L))
         assertEquals("0:45", UserControlHelpers.formatSleepCountdown(45_000L))
     }
+
+    @Test
+    fun computeBufferedProgress_clampsSafely() {
+        assertEquals(0f, UserControlHelpers.computeBufferedProgress(0L, 100_000L), 0.0001f)
+        assertEquals(0f, UserControlHelpers.computeBufferedProgress(50_000L, 0L), 0.0001f)
+        assertEquals(0.45f, UserControlHelpers.computeBufferedProgress(45_000L, 100_000L), 0.0001f)
+        assertEquals(1f, UserControlHelpers.computeBufferedProgress(150_000L, 100_000L), 0.0001f)
+    }
+
+    @Test
+    fun findActiveChapter_returnsLatestStartedChapter() {
+        val chapters = listOf(
+            io.github.ytfloss.data.model.ChapterItem("Intro", 0L),
+            io.github.ytfloss.data.model.ChapterItem("Setup", 90L),
+            io.github.ytfloss.data.model.ChapterItem("Benchmarks", 300L),
+        )
+        assertEquals("Intro", UserControlHelpers.findActiveChapter(chapters, 0L)?.title)
+        assertEquals("Setup", UserControlHelpers.findActiveChapter(chapters, 145L)?.title)
+        assertEquals("Benchmarks", UserControlHelpers.findActiveChapter(chapters, 500L)?.title)
+        assertEquals(null, UserControlHelpers.findActiveChapter(emptyList(), 30L))
+    }
 }

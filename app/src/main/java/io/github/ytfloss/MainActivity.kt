@@ -15,6 +15,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -302,15 +307,31 @@ private fun YtFlossAppRoot(
                 if (!anyPlayerExpanded) {
                     Column {
                         val activeVideo = playerState.video
-                        if (activeVideo != null) {
-                            MiniPlayerBar(
-                                video = activeVideo,
-                                isPlaying = playerState.isPlaying,
-                                progress = playerState.progress,
-                                onExpand = { viewModel.expandPlayer() },
-                                onTogglePlay = { viewModel.togglePlayPause() },
-                                onClose = { viewModel.closePlayer() },
-                            )
+                        AnimatedVisibility(
+                            visible = activeVideo != null,
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut(),
+                        ) {
+                            if (activeVideo != null) {
+                                MiniPlayerBar(
+                                    video = activeVideo,
+                                    exoPlayer = viewModel.exoPlayer,
+                                    isAudioMode = playerState.isAudioMode,
+                                    isPlaying = playerState.isPlaying,
+                                    isLoading = playerState.isLoading,
+                                    isBuffering = playerState.isBuffering,
+                                    progress = playerState.progress,
+                                    bufferedProgress = playerState.bufferedProgress,
+                                    positionMs = playerState.positionMs,
+                                    durationMs = playerState.durationMs,
+                                    seekStepSeconds = settings.seekStepSeconds,
+                                    onExpand = { viewModel.expandPlayer() },
+                                    onTogglePlay = { viewModel.togglePlayPause() },
+                                    onSeekForward = { viewModel.seekBy(settings.seekStepSeconds * 1000L) },
+                                    onNext = { viewModel.playNextInQueue() },
+                                    onClose = { viewModel.closePlayer() },
+                                )
+                            }
                         }
                         if (subRoute == SubRoute.None) {
                             FlowBottomNavigationBar(
@@ -608,6 +629,10 @@ private fun YtFlossAppRoot(
                 isLiked = playerState.isLiked,
                 isWatchLater = playerState.isWatchLater,
                 isSubscribed = playerState.isSubscribed,
+                isPlaying = playerState.isPlaying,
+                isBuffering = playerState.isBuffering,
+                bufferedProgress = playerState.bufferedProgress,
+                defaultPlaybackSpeed = settings.defaultPlaybackSpeed,
                 sponsorSegments = playerState.sponsorSegments,
                 pendingManualSkip = playerState.pendingManualSkip,
                 rydDislikeCount = playerState.rydDislikeCount,
@@ -626,6 +651,7 @@ private fun YtFlossAppRoot(
                 onSelectSubtitle = viewModel::selectSubtitle,
                 onSkipPendingSponsor = viewModel::skipPendingSponsor,
                 onSwitchEngine = { eng -> viewModel.playVideo(activeVideo, expand = true, overrideEngine = eng) },
+                onPlayNext = viewModel::playNextRelated,
                 onToggleLoop = viewModel::toggleLoopVideo,
                 onSetSleepTimer = viewModel::setSleepTimerMinutes,
                 onSetSleepEndOfMedia = viewModel::setSleepTimerEndOfMedia,

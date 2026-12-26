@@ -77,4 +77,16 @@ object UserControlHelpers {
         val secs = totalSec % 60
         return String.format(Locale.US, "%d:%02d", mins, secs)
     }
+
+    fun computeBufferedProgress(bufferedPositionMs: Long, durationMs: Long): Float {
+        if (durationMs <= 0L || bufferedPositionMs <= 0L) return 0f
+        return (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun findActiveChapter(chapters: List<ChapterItem>, positionSeconds: Long): ChapterItem? {
+        if (chapters.isEmpty() || positionSeconds < 0L) return null
+        return chapters
+            .filter { it.startSeconds <= positionSeconds }
+            .maxByOrNull { it.startSeconds }
+    }
 }

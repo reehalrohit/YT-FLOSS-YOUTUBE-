@@ -91,10 +91,12 @@ data class PlayerState(
     val isMusicExpanded: Boolean = false,
     val isAudioMode: Boolean = false,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val isLoading: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val progress: Float = 0f,
+    val bufferedProgress: Float = 0f,
     val errorMessage: String? = null,
     val comments: List<CommentItem> = emptyList(),
     val isLoadingComments: Boolean = false,
@@ -273,6 +275,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            _playerState.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
             if (playbackState == Player.STATE_ENDED) {
                 if (_sleepAtEndOfMedia.value) {
                     _sleepAtEndOfMedia.value = false
@@ -313,7 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Periodic sync: progress bar, resume position, SponsorBlock, and Sleep Timer countdown
+        // Periodic sync: progress bar, buffer bar, resume position, SponsorBlock, and Sleep Timer countdown
         viewModelScope.launch {
             while (isActive) {
                 val endMs = _sleepTimerEndMs.value
@@ -333,8 +336,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val activeVideo = state.video
                 val dur = exoPlayer.duration.takeIf { it > 0L } ?: 0L
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
                 if (activeVideo != null) {
                     val progress = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                    val bufferedProgress = UserControlHelpers.computeBufferedProgress(bufferedPos, dur)
                     var manualPrompt: SponsorSegment? = null
 
                     if (settings.value.sponsorBlockEnabled && state.sponsorSegments.isNotEmpty()) {
@@ -359,6 +364,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             positionMs = pos,
                             durationMs = dur,
                             progress = progress,
+                            bufferedProgress = bufferedProgress,
                             pendingManualSkip = manualPrompt,
                         )
                     }
@@ -755,6 +761,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun seekTo(positionMs: Long) {
         exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val dur = exoPlayer.duration.takeIf { it > 0L }
+        val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+        exoPlayer.seekTo(if (dur != null) target.coerceAtMost(dur) else target)
+    }
+
+    fun playNextRelated() {
+        val state = _playerState.value
+        if (state.isAudioMode) {
+            playNextInQueue()
+            return
+        }
+        val next = state.details?.relatedVideos?.firstOrNull() ?: return
+        playVideo(next, expand = state.isExpanded)
     }
 
     fun expandPlayer() {
