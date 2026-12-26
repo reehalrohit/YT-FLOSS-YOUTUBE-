@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.ReleaseInfo
@@ -73,6 +74,7 @@ fun SettingsScreen(
     updateDownloadProgress: Float? = null,
     crashReportsCount: Int = 0,
     accountState: YouTubeAccountState = YouTubeAccountState(),
+    lastFmPendingCount: Int = 0,
     onBack: () -> Unit,
     onThemeSelected: (ThemeOption) -> Unit,
     onStartTabSelected: (String) -> Unit = {},
@@ -103,6 +105,11 @@ fun SettingsScreen(
     onSeekStepSelected: (Int) -> Unit = {},
     onDoubleTapSeekChanged: (Boolean) -> Unit = {},
     onSwipeGesturesChanged: (Boolean) -> Unit = {},
+    onCrossfadeSelected: (Int) -> Unit = {},
+    onSmartReplaceChanged: (Boolean) -> Unit = {},
+    onLastFmEnabledChanged: (Boolean) -> Unit = {},
+    onConnectLastFm: (apiKey: String, apiSecret: String, username: String, password: String, onDone: (Boolean) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onDisconnectLastFm: () -> Unit = {},
     onSponsorBlockChanged: (Boolean) -> Unit,
     onSponsorBlockBaseUrlSaved: (String) -> Unit = {},
     onSponsorActionModeChanged: (SponsorAction) -> Unit = {},
@@ -135,6 +142,11 @@ fun SettingsScreen(
     var keywordsDraft by remember(settings.blockedKeywords) { mutableStateOf(settings.blockedKeywords) }
     var sbUrlDraft by remember(settings.sponsorBlockBaseUrl) { mutableStateOf(settings.sponsorBlockBaseUrl) }
     var ytDlpArgsDraft by remember(settings.ytDlpCustomArgs) { mutableStateOf(settings.ytDlpCustomArgs) }
+    var lfmApiKey by remember { mutableStateOf("") }
+    var lfmApiSecret by remember { mutableStateOf("") }
+    var lfmUser by remember { mutableStateOf("") }
+    var lfmPass by remember { mutableStateOf("") }
+    var isConnectingLfm by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -284,6 +296,98 @@ fun SettingsScreen(
                     ToggleRow("Skip silence (great for podcasts)", settings.skipSilenceEnabled, onSkipSilenceChanged)
                     ToggleRow("Background audio playback", settings.backgroundPlayback, onBackgroundPlaybackChanged)
                     ToggleRow("Auto-play next video", settings.autoPlayNext, onAutoPlayNextChanged)
+                }
+            }
+
+            // 3b. Music, Crossfade, Smart Replace & Optional Last.fm
+            item(key = "music_lastfm") {
+                SettingsSection(title = "Music & Last.fm") {
+                    Text("Crossfade between Music tracks", style = MaterialTheme.typography.titleSmall)
+                    val cfOptions = listOf(0 to "Off", 2 to "2s", 4 to "4s", 6 to "6s", 8 to "8s", 10 to "10s")
+                    FlowFilterChipRow(
+                        chips = cfOptions.map { it.second },
+                        selectedChip = cfOptions.firstOrNull { it.first == settings.crossfadeSeconds }?.second ?: "Off",
+                        onChipSelected = { lbl -> cfOptions.firstOrNull { it.second == lbl }?.let { onCrossfadeSelected(it.first) } },
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    ToggleRow("Smart Replace for unavailable tracks", settings.smartReplaceEnabled, onSmartReplaceChanged)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Last.fm Scrobbling (Optional)", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(2.dp))
+                    if (settings.lastFmUsername.isNotBlank()) {
+                        Text(
+                            text = if (lastFmPendingCount > 0) {
+                                "Signed in as ${settings.lastFmUsername} • $lastFmPendingCount queued offline"
+                            } else {
+                                "Signed in as ${settings.lastFmUsername}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        ToggleRow("Enable scrobbling", settings.lastFmEnabled, onLastFmEnabledChanged)
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = onDisconnectLastFm, modifier = Modifier.fillMaxWidth()) {
+                            Text("Disconnect Last.fm")
+                        }
+                    } else {
+                        Text(
+                            "Off by default. Uses HTTPS only and stores your session key locally in noBackupFilesDir.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = lfmApiKey,
+                            onValueChange = { lfmApiKey = it },
+                            label = { Text("Last.fm API Key") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = lfmApiSecret,
+                            onValueChange = { lfmApiSecret = it },
+                            label = { Text("Last.fm API Secret") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = lfmUser,
+                            onValueChange = { lfmUser = it },
+                            label = { Text("Last.fm Username") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = lfmPass,
+                            onValueChange = { lfmPass = it },
+                            label = { Text("Last.fm Password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                isConnectingLfm = true
+                                val p = lfmPass
+                                onConnectLastFm(lfmApiKey, lfmApiSecret, lfmUser, p) { ok ->
+                                    isConnectingLfm = false
+                                    if (ok) {
+                                        lfmPass = ""
+                                        lfmApiSecret = ""
+                                    }
+                                }
+                            },
+                            enabled = !isConnectingLfm && lfmApiKey.isNotBlank() && lfmApiSecret.isNotBlank() && lfmUser.isNotBlank() && lfmPass.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (isConnectingLfm) "Connecting…" else "Connect Last.fm")
+                        }
+                    }
                 }
             }
 

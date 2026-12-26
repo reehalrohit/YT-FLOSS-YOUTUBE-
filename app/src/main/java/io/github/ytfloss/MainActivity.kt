@@ -388,6 +388,10 @@ private fun YtFlossAppRoot(
     val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsState()
     val crashReports by viewModel.crashReports.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
+    val localTracks by viewModel.localTracks.collectAsState()
+    val isLoadingLocalMusic by viewModel.isLoadingLocalMusic.collectAsState()
+    val eqState by viewModel.eqState.collectAsState()
+    val lastFmPendingCount by viewModel.lastFmPendingCount.collectAsState()
     val pendingChannelUrl by viewModel.pendingChannelUrl.collectAsState()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsState()
     val sleepAtEndOfMedia by viewModel.sleepAtEndOfMedia.collectAsState()
@@ -579,6 +583,7 @@ private fun YtFlossAppRoot(
                         updateDownloadProgress = updateDownloadProgress,
                         crashReportsCount = crashReports.size,
                         accountState = accountState,
+                        lastFmPendingCount = lastFmPendingCount,
                         onBack = { subRoute = SubRoute.None },
                         onThemeSelected = viewModel::setTheme,
                         onStartTabSelected = viewModel::setDefaultStartTab,
@@ -609,6 +614,11 @@ private fun YtFlossAppRoot(
                         onSeekStepSelected = viewModel::setSeekStepSeconds,
                         onDoubleTapSeekChanged = viewModel::setEnableDoubleTapSeek,
                         onSwipeGesturesChanged = viewModel::setEnableSwipeGestures,
+                        onCrossfadeSelected = viewModel::setCrossfadeSeconds,
+                        onSmartReplaceChanged = viewModel::setSmartReplaceEnabled,
+                        onLastFmEnabledChanged = viewModel::setLastFmEnabled,
+                        onConnectLastFm = viewModel::connectLastFm,
+                        onDisconnectLastFm = viewModel::disconnectLastFm,
                         onSponsorBlockChanged = viewModel::setSponsorBlockEnabled,
                         onSponsorBlockBaseUrlSaved = viewModel::setSponsorBlockBaseUrl,
                         onSponsorActionModeChanged = viewModel::setSponsorActionMode,
@@ -791,10 +801,14 @@ private fun YtFlossAppRoot(
                             selectedMood = musicState.selectedCategory,
                             isLoading = musicState.isLoading,
                             errorMessage = musicState.errorMessage,
+                            localTracks = localTracks,
+                            isLoadingLocal = isLoadingLocalMusic,
+                            onScanLocalMusic = viewModel::scanLocalMusic,
                             onMoodSelected = viewModel::loadMusicFeed,
                             onRefresh = { viewModel.loadMusicFeed(musicState.selectedCategory) },
                             onTrackClick = { track ->
-                                viewModel.playVideo(track, expand = true, audioOnly = true, queueTracks = musicState.items)
+                                val activeQueue = if (musicState.selectedCategory == "Local") localTracks else musicState.items
+                                viewModel.playVideo(track, expand = true, audioOnly = true, queueTracks = activeQueue)
                             },
                             onLikeMusic = { viewModel.toggleSaved(it, MediaRepository.BUCKET_LIKED_MUSIC, "Added to Liked music", "Removed from Liked music") },
                             onDownloadClick = openDownloadWithPermission,
@@ -874,12 +888,14 @@ private fun YtFlossAppRoot(
             )
         }
 
-        // Dedicated full-screen Music Player with Queue & Synced LRCLIB Lyrics
+        // Dedicated full-screen Music Player with Queue, Karaoke Lyrics & EQ
         if (playerState.isMusicExpanded && activeVideo != null) {
             MusicPlayerScreenOverlay(
                 track = activeVideo,
                 playerState = playerState,
                 queueState = queueState,
+                settings = settings,
+                eqState = eqState,
                 viewModel = viewModel,
                 onDownload = { openDownloadWithPermission(activeVideo) },
             )
@@ -1023,6 +1039,8 @@ private fun MusicPlayerScreenOverlay(
     track: io.github.ytfloss.data.model.VideoItem,
     playerState: io.github.ytfloss.ui.viewmodel.PlayerState,
     queueState: io.github.ytfloss.ui.viewmodel.MusicQueueState,
+    settings: io.github.ytfloss.data.preferences.UserSettings,
+    eqState: io.github.ytfloss.data.playback.AudioEqState,
     viewModel: MainViewModel,
     onDownload: () -> Unit,
 ) {
@@ -1037,6 +1055,16 @@ private fun MusicPlayerScreenOverlay(
         queueState = queueState,
         lyrics = playerState.lyrics,
         isLoadingLyrics = playerState.isLoadingLyrics,
+        lyricsOffsetMs = settings.lyricsOffsetMs,
+        eqState = eqState,
+        crossfadeSeconds = settings.crossfadeSeconds,
+        onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
+        onResetLyricsOffset = viewModel::resetLyricsOffset,
+        onEqEnabledChanged = viewModel::setEqEnabled,
+        onEqPresetSelected = viewModel::setEqPreset,
+        onEqBandChanged = viewModel::setEqBandLevel,
+        onBassBoostChanged = viewModel::setBassBoostStrength,
+        onCrossfadeChanged = viewModel::setCrossfadeSeconds,
         onCollapse = viewModel::collapsePlayer,
         onTogglePlay = viewModel::togglePlayPause,
         onSeek = viewModel::seekTo,

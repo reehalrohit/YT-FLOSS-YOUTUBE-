@@ -109,9 +109,19 @@ object SharedPlayerHolder {
         metadata: MediaMetadata,
         hlsUrlHint: String? = null,
         dashUrlHint: String? = null,
+        context: Context? = null,
     ): MediaSource {
-        val dataSourceFactory = OkHttpNewPipeDownloader.sharedPlaybackDataSourceFactory
-        val inferredMime = StreamDetails.inferStreamMimeType(
+        val isLocalUri = primaryUrl.startsWith("content://", ignoreCase = true) ||
+            primaryUrl.startsWith("file://", ignoreCase = true)
+        val dataSourceFactory = if (isLocalUri && context != null) {
+            androidx.media3.datasource.DefaultDataSource.Factory(
+                context.applicationContext,
+                OkHttpNewPipeDownloader.sharedPlaybackDataSourceFactory,
+            )
+        } else {
+            OkHttpNewPipeDownloader.sharedPlaybackDataSourceFactory
+        }
+        val inferredMime = if (isLocalUri) null else StreamDetails.inferStreamMimeType(
             url = primaryUrl,
             hlsUrlHint = hlsUrlHint,
             dashUrlHint = dashUrlHint,

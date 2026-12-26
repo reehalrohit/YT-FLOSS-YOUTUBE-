@@ -75,6 +75,15 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 - Dedicated **Downloads** queue with live progress bars, ETA, engine badge pills, notification **Cancel** action, **Retry**, **in-app offline playback**, MediaScanner indexing, and an in-app **yt-dlp binary updater**.
 - Dangerous custom `yt-dlp` CLI flags (like `--exec`, `--config-location`, `--cookies`, `--output`) are automatically stripped with a warning.
 
+### Music Player & Audio *(inspired by BloomeeTunes)*
+- **Dynamic album-art gradient** background that smoothly transitions to each track's artwork palette.
+- **Built-in Equalizer & Bass Boost** attached to Media3's audio session with presets (`Flat`, `Bass Boost`, `Vocal`, `Rock`, `Pop`, `Jazz`, `Electronic`) and custom per-band tuning.
+- **Crossfade transitions** (`Off`, `2s`–`10s`) between queued Music tracks.
+- **Local device music scanner** (`Music → Local`) to browse and play offline audio files via `MediaStore` alongside YouTube tracks.
+- **Karaoke synced lyrics** (LRCLIB) with animated active-line scaling and manual **timing offset** (`-2s`, `-0.5s`, reset, `+0.5s`, `+2s`).
+- **Smart Replace** automatically searches for an alternate version if a queued Music track fails or is unavailable.
+- **Optional Last.fm scrobbling** *(off by default)* over HTTPS with offline retry queue and local `noBackupFilesDir` credential storage.
+
 ### Community Enhancements
 - **SponsorBlock:** automatically skips or prompts on sponsors, self-promos, intros, outros, interaction reminders, previews, and non-music sections with a toast alert and active segment pill.
 - **Return YouTube Dislike (RYD):** displays community dislike counts inside the split `Like | Dislike` pill.

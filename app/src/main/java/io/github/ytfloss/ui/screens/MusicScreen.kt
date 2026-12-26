@@ -1,5 +1,10 @@
 package io.github.ytfloss.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,20 +26,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import io.github.ytfloss.data.model.VideoItem
 import io.github.ytfloss.ui.components.EmptyStatePanel
@@ -42,7 +56,7 @@ import io.github.ytfloss.ui.components.FlowBrandTopBar
 import io.github.ytfloss.ui.components.FlowFilterChipRow
 import io.github.ytfloss.util.Formatters
 
-private val MUSIC_CHIPS = listOf("Trending", "Lo-Fi", "Hip-Hop", "Electronic", "Rock", "Indie", "Classical")
+private val MUSIC_CHIPS = listOf("Trending", "Local", "Lo-Fi", "Hip-Hop", "Electronic", "Rock", "Indie", "Classical")
 
 @Composable
 fun MusicScreen(
@@ -50,6 +64,9 @@ fun MusicScreen(
     selectedMood: String,
     isLoading: Boolean,
     errorMessage: String?,
+    localTracks: List<VideoItem> = emptyList(),
+    isLoadingLocal: Boolean = false,
+    onScanLocalMusic: () -> Unit = {},
     onMoodSelected: (String) -> Unit,
     onRefresh: () -> Unit,
     onTrackClick: (VideoItem) -> Unit,
@@ -58,6 +75,23 @@ fun MusicScreen(
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    var hasAudioPermission by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasAudioPermission = granted
+        if (granted) onScanLocalMusic()
+    }
+
+    val isLocalTab = selectedMood == "Local"
+    val displayedTracks = if (isLocalTab) localTracks else tracks
+
     Column(modifier = Modifier.fillMaxSize()) {
         FlowBrandTopBar(
             title = "Music",
@@ -68,17 +102,54 @@ fun MusicScreen(
         FlowFilterChipRow(
             chips = MUSIC_CHIPS,
             selectedChip = selectedMood,
-            onChipSelected = onMoodSelected,
+            onChipSelected = { chip ->
+                onMoodSelected(chip)
+                if (chip == "Local" && hasAudioPermission && localTracks.isEmpty()) {
+                    onScanLocalMusic()
+                }
+            },
         )
 
         when {
-            isLoading && tracks.isEmpty() -> {
+            isLocalTab && !hasAudioPermission -> {
+                EmptyStatePanel(
+                    title = "Play your local music",
+                    subtitle = "Grant audio permission to mix offline MP3, M4A, FLAC & OPUS files alongside YouTube streams.",
+                    action = {
+                        Button(onClick = { permLauncher.launch(audioPermission) }) {
+                            Text("Allow Audio Access")
+                        }
+                    },
+                )
+            }
+
+            isLocalTab && isLoadingLocal -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
 
-            errorMessage != null && tracks.isEmpty() -> {
+            isLocalTab && localTracks.isEmpty() -> {
+                EmptyStatePanel(
+                    title = "No local audio files found",
+                    subtitle = "Add music files to your device or tap Rescan to refresh your library.",
+                    action = {
+                        OutlinedButton(onClick = onScanLocalMusic) {
+                            Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Rescan Device")
+                        }
+                    },
+                )
+            }
+
+            !isLocalTab && isLoading && tracks.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            }
+
+            !isLocalTab && errorMessage != null && tracks.isEmpty() -> {
                 EmptyStatePanel(
                     title = "Couldn't load music",
                     subtitle = errorMessage,
@@ -87,12 +158,12 @@ fun MusicScreen(
             }
 
             else -> {
-                val uniqueTracks = androidx.compose.runtime.remember(tracks) { tracks.distinctBy { it.id } }
+                val uniqueTracks = remember(displayedTracks) { displayedTracks.distinctBy { it.id } }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 18.dp),
                 ) {
-                    if (uniqueTracks.isNotEmpty()) {
+                    if (!isLocalTab && uniqueTracks.isNotEmpty()) {
                         item(key = "quick_picks_header") {
                             Text(
                                 text = "Quick picks",
@@ -162,12 +233,24 @@ fun MusicScreen(
                     }
 
                     item(key = "tracks_header") {
-                        Text(
-                            text = "Top tracks",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 20.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (isLocalTab) "On your device (${uniqueTracks.size})" else "Top tracks",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isLocalTab) {
+                                IconButton(onClick = onScanLocalMusic) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = "Rescan local music")
+                                }
+                            }
+                        }
                     }
 
                     items(uniqueTracks, key = { "row_${it.id}" }) { track ->
@@ -178,15 +261,26 @@ fun MusicScreen(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AsyncImage(
-                                model = track.thumbnailUrl,
-                                contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
                                     .size(54.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                AsyncImage(
+                                    model = track.thumbnailUrl,
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -208,19 +302,21 @@ fun MusicScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            IconButton(onClick = { onLikeMusic(track) }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Like track",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { onDownloadClick(track) }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Download,
-                                    contentDescription = "Download audio",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            if (!isLocalTab) {
+                                IconButton(onClick = { onLikeMusic(track) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "Like track",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(onClick = { onDownloadClick(track) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = "Download audio",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

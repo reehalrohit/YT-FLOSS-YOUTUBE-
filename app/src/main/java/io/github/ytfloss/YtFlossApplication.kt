@@ -9,6 +9,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import io.github.ytfloss.data.community.CommunityApis
+import io.github.ytfloss.data.community.LastFmClient
 import io.github.ytfloss.data.community.LrclibClient
 import io.github.ytfloss.data.community.UpdateChecker
 import io.github.ytfloss.data.db.AppDatabase
@@ -16,6 +17,7 @@ import io.github.ytfloss.data.extractor.MediaRepository
 import io.github.ytfloss.data.extractor.NewPipeEngine
 import io.github.ytfloss.data.extractor.OkHttpNewPipeDownloader
 import io.github.ytfloss.data.extractor.YtDlpEngine
+import io.github.ytfloss.data.playback.AudioEffectsManager
 import io.github.ytfloss.data.preferences.SettingsRepository
 import io.github.ytfloss.security.CrashReporter
 import io.github.ytfloss.security.SignatureVerifier
@@ -47,6 +49,10 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var lrclibClient: LrclibClient
         private set
+    lateinit var lastFmClient: LastFmClient
+        private set
+    lateinit var audioEffectsManager: AudioEffectsManager
+        private set
     lateinit var updateChecker: UpdateChecker
         private set
     lateinit var mediaRepository: MediaRepository
@@ -69,6 +75,8 @@ class YtFlossApplication : Application(), ImageLoaderFactory {
         )
         communityApis = CommunityApis()
         lrclibClient = LrclibClient()
+        lastFmClient = LastFmClient(this)
+        audioEffectsManager = AudioEffectsManager()
         updateChecker = UpdateChecker()
         mediaRepository = MediaRepository(
             context = this,

@@ -26,6 +26,7 @@ import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.YtFlossApplication
 import io.github.ytfloss.data.community.DeArrowOverride
 import io.github.ytfloss.data.community.HomeFeedCache
+import io.github.ytfloss.data.community.LocalMusicScanner
 import io.github.ytfloss.data.community.LocalRecommendationEngine
 import io.github.ytfloss.data.community.LyricsResult
 import io.github.ytfloss.data.community.NewPipeSubscriptionCodec
@@ -48,6 +49,7 @@ import io.github.ytfloss.data.model.SubtitleOption
 import io.github.ytfloss.data.model.ThemeOption
 import io.github.ytfloss.data.model.VideoCodecPreference
 import io.github.ytfloss.data.model.VideoItem
+import io.github.ytfloss.data.playback.AudioEqState
 import io.github.ytfloss.data.playback.PlaybackService
 import io.github.ytfloss.data.playback.SharedPlayerHolder
 import io.github.ytfloss.data.preferences.UserSettings
@@ -152,6 +154,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepo = app.settingsRepository
     private val communityApis = app.communityApis
     private val lrclibClient = app.lrclibClient
+    private val lastFmClient = app.lastFmClient
+    private val audioEffectsManager = app.audioEffectsManager
     private val updateChecker = app.updateChecker
 
     private var lastSkippedSegmentUuid: String? = null
@@ -159,11 +163,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var playVideoJob: Job? = null
     private var channelLoadJob: Job? = null
     private var channelSubJob: Job? = null
+    private var fadeInJob: Job? = null
     private var currentChannelUrl: String = ""
     private var lastWatchPositionSavedMs: Long = 0L
     private var lastAutoFallbackVideoId: String? = null
     private var triedAltManifestForVideoId: String? = null
     private var lastHttpRefreshVideoId: String? = null
+    private var scrobbledVideoId: String? = null
+    private var nowPlayingSentVideoId: String? = null
+    private var currentTrackStartedSec: Long = 0L
+    private var pendingFadeInOnNext: Boolean = false
+    private val smartReplacedVideoIds = mutableSetOf<String>()
 
     val exoPlayer: ExoPlayer = SharedPlayerHolder.getOrCreate(application)
 
@@ -293,6 +303,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val accountState: StateFlow<YouTubeAccountState> = app.cookieStore.accountState
 
+    private val _localTracks = MutableStateFlow<List<VideoItem>>(emptyList())
+    val localTracks: StateFlow<List<VideoItem>> = _localTracks.asStateFlow()
+
+    private val _isLoadingLocalMusic = MutableStateFlow(false)
+    val isLoadingLocalMusic: StateFlow<Boolean> = _isLoadingLocalMusic.asStateFlow()
+
+    val eqState: StateFlow<AudioEqState> = audioEffectsManager.state
+
+    private val _lastFmPendingCount = MutableStateFlow(lastFmClient.pendingQueueSize())
+    val lastFmPendingCount: StateFlow<Int> = _lastFmPendingCount.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -329,6 +350,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _playerState.update {
                 it.copy(isBuffering = playbackState == Player.STATE_BUFFERING)
             }
+            if (playbackState == Player.STATE_READY) {
+                val st = settings.value
+                audioEffectsManager.attach(
+                    audioSessionId = exoPlayer.audioSessionId,
+                    enabled = st.eqEnabled,
+                    presetName = st.eqPreset,
+                    customLevelsCsv = st.eqBandLevels,
+                    bassBoostStrength = st.bassBoostStrength,
+                )
+                val pState = _playerState.value
+                val vid = pState.video
+                if (vid != null &&
+                    pState.isAudioMode &&
+                    !isCurrentVideoLive() &&
+                    !vid.id.startsWith("local_") &&
+                    st.lastFmEnabled &&
+                    lastFmClient.isConnected() &&
+                    nowPlayingSentVideoId != vid.id
+                ) {
+                    nowPlayingSentVideoId = vid.id
+                    val durSec = (exoPlayer.duration.takeIf { it > 0L } ?: (vid.durationSeconds * 1000L)) / 1000L
+                    viewModelScope.launch {
+                        lastFmClient.updateNowPlaying(vid.channelName, vid.title, durSec)
+                    }
+                }
+            }
             if (playbackState == Player.STATE_ENDED) {
                 if (_sleepAtEndOfMedia.value) {
                     _sleepAtEndOfMedia.value = false
@@ -347,7 +394,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         exoPlayer.seekTo(0L)
                         exoPlayer.playWhenReady = true
                     }
-                    _playerState.value.isAudioMode && q.items.isNotEmpty() -> playNextInQueue()
+                    _playerState.value.isAudioMode && q.items.isNotEmpty() -> {
+                        if (settings.value.crossfadeSeconds > 0 && q.items.size > 1) {
+                            pendingFadeInOnNext = true
+                        }
+                        playNextInQueue()
+                    }
                     settings.value.autoPlayNext && !isCurrentVideoLive() -> {
                         val next = _playerState.value.details?.relatedVideos?.firstOrNull()
                         if (next != null) {
@@ -433,6 +485,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
+            // 3b. Smart Replace for unavailable Music tracks
+            if (video != null &&
+                state.isAudioMode &&
+                settings.value.smartReplaceEnabled &&
+                !video.id.startsWith("local_") &&
+                video.id !in smartReplacedVideoIds
+            ) {
+                trySmartReplace(video, expand = state.isMusicExpanded)
+                return
+            }
+
             // 4. Surface a clear error instead of leaving a silent black frame
             val msg = error.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: error.errorCodeName
@@ -450,10 +513,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         exoPlayer.addListener(playerListener)
 
-        // Apply skipSilence reactively when settings load/change
+        // Apply skipSilence & EQ/BassBoost reactively when settings load/change
         viewModelScope.launch {
             settings.collect { st ->
                 exoPlayer.skipSilenceEnabled = st.skipSilenceEnabled
+                if (exoPlayer.audioSessionId > 0) {
+                    audioEffectsManager.attach(
+                        audioSessionId = exoPlayer.audioSessionId,
+                        enabled = st.eqEnabled,
+                        presetName = st.eqPreset,
+                        customLevelsCsv = st.eqBandLevels,
+                        bassBoostStrength = st.bassBoostStrength,
+                    )
+                }
             }
         }
 
@@ -492,6 +564,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         liveOffset == C.TIME_UNSET || liveOffset < 12_000L
                     } else true
 
+                    // Crossfade fade-out approaching end of Music track
+                    val cfMs = settings.value.crossfadeSeconds * 1000L
+                    if (state.isAudioMode && !isLive && isPlaying && cfMs > 0L && dur > cfMs * 2L && _queueState.value.items.size > 1) {
+                        val remaining = dur - pos
+                        if (remaining in 1L..cfMs) {
+                            exoPlayer.volume = (remaining.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1f)
+                        } else if (fadeInJob?.isActive != true && exoPlayer.volume < 0.99f) {
+                            exoPlayer.volume = 1f
+                        }
+                    } else if (fadeInJob?.isActive != true && exoPlayer.volume < 0.99f) {
+                        exoPlayer.volume = 1f
+                    }
+
+                    // Last.fm scrobble trigger (standard rule: >= 30s track, 50% or 4 min played)
+                    if (settings.value.lastFmEnabled &&
+                        lastFmClient.isConnected() &&
+                        state.isAudioMode &&
+                        !isLive &&
+                        isPlaying &&
+                        !activeVideo.id.startsWith("local_") &&
+                        scrobbledVideoId != activeVideo.id &&
+                        dur > 30_000L &&
+                        (pos >= dur / 2L || pos >= 240_000L)
+                    ) {
+                        scrobbledVideoId = activeVideo.id
+                        val startedAt = currentTrackStartedSec.takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+                        viewModelScope.launch {
+                            lastFmClient.scrobble(activeVideo.channelName, activeVideo.title, startedAt, dur / 1000L)
+                            _lastFmPendingCount.value = lastFmClient.pendingQueueSize()
+                        }
+                    }
+
                     var manualPrompt: SponsorSegment? = null
                     if (!isLive && settings.value.sponsorBlockEnabled && state.sponsorSegments.isNotEmpty()) {
                         val hit = state.sponsorSegments.firstOrNull { pos in it.startMs..(it.endMs - 400L) }
@@ -525,7 +629,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!isLive && isPlaying) {
                         persistCurrentWatchPositionIfNeeded(force = false)
                     }
-                    delay(500L)
+                    delay(if (state.isAudioMode && cfMs > 0L) 200L else 500L)
                 } else {
                     // Calmly idle when paused / stopped with no active player work
                     delay(if (hasTimer) 1000L else 1200L)
@@ -669,6 +773,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadMusicFeed(mood: String = _musicState.value.selectedCategory) {
         musicLoadedOnce = true
+        if (mood == "Local") {
+            _musicState.update { it.copy(selectedCategory = mood, isLoading = false, errorMessage = null) }
+            return
+        }
         viewModelScope.launch {
             _musicState.update { it.copy(selectedCategory = mood, isLoading = true, errorMessage = null) }
             val q = if (mood == "Trending") "top songs hits" else "$mood music"
@@ -811,11 +919,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         queueTracks: List<VideoItem>? = null,
         bypassCache: Boolean = false,
         overrideResumePositionMs: Long? = null,
+        isSmartReplace: Boolean = false,
     ) {
         // Persist previous video's position before switching
         persistCurrentWatchPositionIfNeeded(force = true)
         playVideoJob?.cancel()
-        if (overrideEngine == null && !bypassCache) {
+        if (overrideEngine == null && !bypassCache && !isSmartReplace) {
             lastAutoFallbackVideoId = null
             triedAltManifestForVideoId = null
             lastHttpRefreshVideoId = null
@@ -824,6 +933,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startPlaybackService()
         lastSkippedSegmentUuid = null
         lastWatchPositionSavedMs = 0L
+        scrobbledVideoId = null
+        nowPlayingSentVideoId = null
+        currentTrackStartedSec = System.currentTimeMillis() / 1000L
 
         if (audioOnly && queueTracks != null && queueTracks.isNotEmpty()) {
             val idx = queueTracks.indexOfFirst { it.id == video.id }.coerceAtLeast(0)
@@ -838,19 +950,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val isLocalUri = video.url.startsWith("content://", ignoreCase = true) ||
+            video.url.startsWith("file://", ignoreCase = true)
+
         _playbackProgress.value = PlaybackProgress()
         _playerState.update {
             PlayerState(
                 video = video,
+                activeStreamUrl = if (isLocalUri) video.url else null,
                 isExpanded = expand && !audioOnly,
                 isMusicExpanded = expand && audioOnly,
                 isAudioMode = audioOnly,
-                isLoading = true,
+                isLoading = !isLocalUri,
             )
         }
+        if (audioOnly) {
+            loadLyricsForTrack(video)
+        }
+
+        if (isLocalUri) {
+            SharedPlayerHolder.applyMaxVideoHeight(0)
+            exoPlayer.setPlaybackSpeed(1.0f)
+            startExoPlayback(
+                video = video,
+                videoOrAudioUrl = video.url,
+                pairedAudioUrl = null,
+                subtitle = null,
+                isLive = false,
+                seekToMs = overrideResumePositionMs ?: 0L,
+                hlsUrlHint = null,
+                dashUrlHint = null,
+            )
+            return
+        }
+
         observePlayerFlags(video)
 
-        // Parallel SponsorBlock (VOD only), RYD, DeArrow, and Lyrics (for audio mode)
+        // Parallel SponsorBlock (VOD only), RYD, DeArrow
         if (!video.isLive && settings.value.sponsorBlockEnabled) {
             viewModelScope.launch {
                 val segs = communityApis.getSponsorSegments(
@@ -886,9 +1022,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        if (audioOnly) {
-            loadLyricsForTrack(video)
-        }
 
         playVideoJob = viewModelScope.launch {
             val savedPosMs = if (!video.isLive && settings.value.autoResumeEnabled) repo.getSavedPositionMs(video.id) else 0L
@@ -911,6 +1044,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     preferredCodec = settings.value.preferredCodec,
                 )
                 if (primaryUrl.isNullOrBlank()) {
+                    if (audioOnly && settings.value.smartReplaceEnabled && !video.id.startsWith("local_") && video.id !in smartReplacedVideoIds) {
+                        trySmartReplace(video, expand = expand)
+                        return@onSuccess
+                    }
                     _playerState.update {
                         it.copy(
                             details = details,
@@ -973,6 +1110,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _toastMessage.value = "Resumed from ${Formatters.formatDuration(resumeMs / 1000L)}"
                 }
             }.onFailure { err ->
+                if (audioOnly && settings.value.smartReplaceEnabled && !video.id.startsWith("local_") && video.id !in smartReplacedVideoIds) {
+                    trySmartReplace(video, expand = expand)
+                    return@onFailure
+                }
                 _playerState.update {
                     it.copy(
                         isLoading = false,
@@ -1008,7 +1149,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             metadata = metadata,
             hlsUrlHint = hlsUrlHint,
             dashUrlHint = dashUrlHint,
+            context = app,
         )
+
+        fadeInJob?.cancel()
+        val doFadeIn = pendingFadeInOnNext && _playerState.value.isAudioMode && !isLive && settings.value.crossfadeSeconds > 0
+        pendingFadeInOnNext = false
+        if (doFadeIn) {
+            exoPlayer.volume = 0.08f
+            val totalMs = (settings.value.crossfadeSeconds.coerceAtMost(4) * 500L).coerceAtLeast(600L)
+            fadeInJob = viewModelScope.launch {
+                val steps = 12
+                val stepMs = totalMs / steps
+                for (i in 1..steps) {
+                    delay(stepMs)
+                    exoPlayer.volume = (0.08f + (0.92f * i / steps)).coerceIn(0.08f, 1f)
+                }
+                exoPlayer.volume = 1f
+            }
+        } else {
+            exoPlayer.volume = 1f
+        }
 
         exoPlayer.setMediaSource(source)
         exoPlayer.prepare()
@@ -1132,6 +1293,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun closePlayer() {
         persistCurrentWatchPositionIfNeeded(force = true)
         playVideoJob?.cancel()
+        fadeInJob?.cancel()
+        pendingFadeInOnNext = false
+        exoPlayer.volume = 1f
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _playbackProgress.value = PlaybackProgress()
@@ -1226,6 +1390,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = lrclibClient.fetchLyrics(video.title, video.channelName, video.durationSeconds)
             if (_playerState.value.video?.id == video.id) {
                 _playerState.update { it.copy(lyrics = result, isLoadingLyrics = false) }
+            }
+        }
+    }
+
+    fun scanLocalMusic() {
+        if (_isLoadingLocalMusic.value) return
+        viewModelScope.launch {
+            _isLoadingLocalMusic.value = true
+            val tracks = LocalMusicScanner.scanDeviceMusic(app)
+            _localTracks.value = tracks
+            _isLoadingLocalMusic.value = false
+            _toastMessage.value = if (tracks.isEmpty()) {
+                "No local audio files found on device"
+            } else {
+                "Found ${tracks.size} local track${if (tracks.size == 1) "" else "s"}"
+            }
+        }
+    }
+
+    private fun trySmartReplace(failedVideo: VideoItem, expand: Boolean) {
+        smartReplacedVideoIds.add(failedVideo.id)
+        if (smartReplacedVideoIds.size > 50) {
+            smartReplacedVideoIds.iterator().let { it.next(); it.remove() }
+        }
+        viewModelScope.launch {
+            _playerState.update { it.copy(isLoading = true, errorMessage = null) }
+            val query = "${failedVideo.title} ${failedVideo.channelName}".trim()
+            val candidate = repo.searchPaged(query = query, musicOnly = true)
+                .getOrNull()
+                ?.items
+                ?.firstOrNull { it.id != failedVideo.id && it.id !in smartReplacedVideoIds }
+            if (candidate != null) {
+                smartReplacedVideoIds.add(candidate.id)
+                _toastMessage.value = "Smart Replace: playing alternate version"
+                playVideo(
+                    video = candidate,
+                    expand = expand,
+                    audioOnly = true,
+                    bypassCache = true,
+                    isSmartReplace = true,
+                )
+            } else {
+                _playerState.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = "Track unavailable and no alternate found",
+                    )
+                }
             }
         }
     }
@@ -1773,6 +1987,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSecureScreenEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setSecureScreenEnabled(enabled) }
     fun setBlockedKeywords(raw: String) = viewModelScope.launch { settingsRepo.setBlockedKeywords(raw) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoCheckUpdates(enabled) }
+
+    // --- Music Audio Effects, Crossfade, Lyrics Offset, Smart Replace & Last.fm ---
+
+    fun setEqEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setEqEnabled(enabled)
+        val st = settings.value
+        audioEffectsManager.applyConfig(enabled, st.eqPreset, st.eqBandLevels, st.bassBoostStrength)
+    }
+
+    fun setEqPreset(preset: String) = viewModelScope.launch {
+        settingsRepo.setEqPreset(preset)
+        val st = settings.value
+        audioEffectsManager.applyConfig(st.eqEnabled, preset, st.eqBandLevels, st.bassBoostStrength)
+    }
+
+    fun setEqBandLevel(bandIndex: Short, levelMb: Short) = viewModelScope.launch {
+        val csv = audioEffectsManager.setBandLevel(bandIndex, levelMb)
+        settingsRepo.setEqPreset("Custom")
+        settingsRepo.setEqBandLevels(csv)
+    }
+
+    fun setBassBoostStrength(strength: Int) = viewModelScope.launch {
+        val clamped = strength.coerceIn(0, 1000)
+        audioEffectsManager.setBassBoost(clamped)
+        settingsRepo.setBassBoostStrength(clamped)
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch {
+        val clamped = seconds.coerceIn(0, 12)
+        settingsRepo.setCrossfadeSeconds(clamped)
+        if (clamped == 0) {
+            fadeInJob?.cancel()
+            exoPlayer.volume = 1f
+        }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) = viewModelScope.launch {
+        val next = (settings.value.lyricsOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+        settingsRepo.setLyricsOffsetMs(next)
+    }
+
+    fun resetLyricsOffset() = viewModelScope.launch {
+        settingsRepo.setLyricsOffsetMs(0L)
+    }
+
+    fun setSmartReplaceEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setSmartReplaceEnabled(enabled)
+    }
+
+    fun setLastFmEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.setLastFmEnabled(enabled)
+    }
+
+    fun connectLastFm(
+        apiKey: String,
+        apiSecret: String,
+        username: String,
+        password: String,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val res = lastFmClient.authenticate(apiKey, apiSecret, username, password)
+            res.onSuccess { resolvedName ->
+                settingsRepo.setLastFmUsername(resolvedName)
+                settingsRepo.setLastFmEnabled(true)
+                _lastFmPendingCount.value = lastFmClient.pendingQueueSize()
+                _toastMessage.value = "Connected Last.fm as $resolvedName"
+                onResult(true)
+            }.onFailure { err ->
+                _toastMessage.value = err.message ?: "Last.fm sign-in failed"
+                onResult(false)
+            }
+        }
+    }
+
+    fun disconnectLastFm() = viewModelScope.launch {
+        lastFmClient.disconnect()
+        settingsRepo.setLastFmEnabled(false)
+        settingsRepo.setLastFmUsername("")
+        _lastFmPendingCount.value = 0
+        _toastMessage.value = "Disconnected Last.fm"
+    }
 
     @kotlin.OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun clearAllCaches() {

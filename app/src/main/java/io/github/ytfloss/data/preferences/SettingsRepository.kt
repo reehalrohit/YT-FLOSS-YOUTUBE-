@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ytfloss.data.model.DownloadEngine
@@ -64,6 +65,16 @@ data class UserSettings(
     val secureScreenEnabled: Boolean = false,
     val blockedKeywords: String = "",
     val autoCheckUpdates: Boolean = true,
+    // Music, Audio Effects & Last.fm
+    val eqEnabled: Boolean = false,
+    val eqPreset: String = "Flat",
+    val eqBandLevels: String = "",
+    val bassBoostStrength: Int = 0,
+    val crossfadeSeconds: Int = 0,
+    val lyricsOffsetMs: Long = 0L,
+    val smartReplaceEnabled: Boolean = true,
+    val lastFmEnabled: Boolean = false,
+    val lastFmUsername: String = "",
 ) {
     fun actionForCategory(category: String): SponsorAction {
         if (!sponsorBlockEnabled) return SponsorAction.OFF
@@ -123,6 +134,16 @@ class SettingsRepository(private val context: Context) {
         val SECURE_SCREEN = booleanPreferencesKey("secure_screen_enabled")
         val BLOCKED_KEYWORDS = stringPreferencesKey("blocked_keywords")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PRESET = stringPreferencesKey("eq_preset")
+        val EQ_BAND_LEVELS = stringPreferencesKey("eq_band_levels")
+        val BASS_BOOST_STRENGTH = intPreferencesKey("bass_boost_strength")
+        val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
+        val LYRICS_OFFSET_MS = longPreferencesKey("lyrics_offset_ms")
+        val SMART_REPLACE_ENABLED = booleanPreferencesKey("smart_replace_enabled")
+        val LASTFM_ENABLED = booleanPreferencesKey("lastfm_enabled")
+        val LASTFM_USERNAME = stringPreferencesKey("lastfm_username")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -175,6 +196,16 @@ class SettingsRepository(private val context: Context) {
             secureScreenEnabled = p[Keys.SECURE_SCREEN] ?: false,
             blockedKeywords = p[Keys.BLOCKED_KEYWORDS].orEmpty(),
             autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: true,
+
+            eqEnabled = p[Keys.EQ_ENABLED] ?: false,
+            eqPreset = p[Keys.EQ_PRESET] ?: "Flat",
+            eqBandLevels = p[Keys.EQ_BAND_LEVELS].orEmpty(),
+            bassBoostStrength = (p[Keys.BASS_BOOST_STRENGTH] ?: 0).coerceIn(0, 1000),
+            crossfadeSeconds = (p[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12),
+            lyricsOffsetMs = p[Keys.LYRICS_OFFSET_MS] ?: 0L,
+            smartReplaceEnabled = p[Keys.SMART_REPLACE_ENABLED] ?: true,
+            lastFmEnabled = p[Keys.LASTFM_ENABLED] ?: false,
+            lastFmUsername = p[Keys.LASTFM_USERNAME].orEmpty(),
         )
     }
 
@@ -223,6 +254,16 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSecureScreenEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.SECURE_SCREEN] = enabled } }
     suspend fun setBlockedKeywords(raw: String) { context.dataStore.edit { it[Keys.BLOCKED_KEYWORDS] = raw } }
     suspend fun setAutoCheckUpdates(enabled: Boolean) { context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled } }
+
+    suspend fun setEqEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.EQ_ENABLED] = enabled } }
+    suspend fun setEqPreset(preset: String) { context.dataStore.edit { it[Keys.EQ_PRESET] = preset } }
+    suspend fun setEqBandLevels(csv: String) { context.dataStore.edit { it[Keys.EQ_BAND_LEVELS] = csv } }
+    suspend fun setBassBoostStrength(strength: Int) { context.dataStore.edit { it[Keys.BASS_BOOST_STRENGTH] = strength.coerceIn(0, 1000) } }
+    suspend fun setCrossfadeSeconds(seconds: Int) { context.dataStore.edit { it[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 12) } }
+    suspend fun setLyricsOffsetMs(offsetMs: Long) { context.dataStore.edit { it[Keys.LYRICS_OFFSET_MS] = offsetMs.coerceIn(-15_000L, 15_000L) } }
+    suspend fun setSmartReplaceEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.SMART_REPLACE_ENABLED] = enabled } }
+    suspend fun setLastFmEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.LASTFM_ENABLED] = enabled } }
+    suspend fun setLastFmUsername(username: String) { context.dataStore.edit { it[Keys.LASTFM_USERNAME] = username } }
 
     suspend fun resetAllDefaults() {
         context.dataStore.edit { it.clear() }
