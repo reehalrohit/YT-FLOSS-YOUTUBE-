@@ -204,4 +204,4 @@ app/src/main/java/io/github/ytfloss/
 
 - UI design inspired by [Flow-Tube/Flow](https://github.com/Flow-Tube/Flow).
 - Built on [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [youtubedl-android](https://github.com/yausername/youtubedl-android), FFmpeg, AndroidX Media3, SponsorBlock, Return YouTube Dislike, DeArrow, and LRCLIB.
-- Licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+- Licensed under the [**GNU General Public License v3.0 (GPL-3.0)**](LICENSE).
