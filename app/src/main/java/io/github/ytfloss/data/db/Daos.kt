@@ -129,6 +129,9 @@ interface DownloadDao {
         errorMessage: String?,
     )
 
+    @Query("UPDATE downloads SET engine = :engine WHERE id = :id")
+    suspend fun updateEngine(id: String, engine: String)
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 }

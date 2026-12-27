@@ -185,18 +185,37 @@ fun DownloadsScreen(
                                     )
                                 }
                                 DownloadStatus.RUNNING -> {
-                                    LinearProgressIndicator(
-                                        progress = { task.progress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    val pct = (task.progress * 100).toInt()
-                                    val eta = Formatters.formatEta(task.etaSeconds)
-                                    Text(
-                                        text = if (eta.isNotBlank()) "$pct% • $eta" else "$pct%",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    if (task.progress <= 0.005f) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = if (task.engine == DownloadEngine.YTDLP) {
+                                                "Preparing / fetching stream info…"
+                                            } else {
+                                                "Connecting…"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { task.progress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        val pct = (task.progress * 100).toInt().coerceIn(0, 100)
+                                        val eta = Formatters.formatEta(task.etaSeconds)
+                                        val label = when {
+                                            pct >= 100 -> "Merging & finalizing…"
+                                            eta.isNotBlank() -> "$pct% • $eta"
+                                            else -> "$pct%"
+                                        }
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                                 DownloadStatus.COMPLETED -> {
                                     Text(

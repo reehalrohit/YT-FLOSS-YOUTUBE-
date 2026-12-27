@@ -305,7 +305,7 @@ fun PlayerScreen(
     val displayChannelUrl = details?.channelUrl?.ifBlank { video.channelUrl } ?: video.channelUrl
     val displayAvatar = details?.channelAvatarUrl ?: video.channelAvatarUrl
     val displayViews = details?.viewCount?.takeIf { it >= 0L } ?: video.viewCount
-    val displayUploaded = details?.uploadedText?.ifBlank { video.uploadedText } ?: video.uploadedText
+    val displayUploaded = Formatters.formatUploadDate(details?.uploadedText?.ifBlank { video.uploadedText } ?: video.uploadedText)
     val bestAudioUrl = remember(details) {
         details?.audioStreams?.filter { !it.isHls && !it.isDash }?.maxByOrNull { it.bitrateKbps }?.url
     }
@@ -733,8 +733,13 @@ fun PlayerScreen(
                                 DropdownMenu(expanded = showQualityMenu, onDismissRequest = { showQualityMenu = false }) {
                                     details.videoStreams.distinctBy { "${it.height}_${it.isVideoOnly}" }.take(8).forEach { opt ->
                                         val pairAudio = if (opt.isVideoOnly) bestAudioUrl else null
+                                        val displayLabel = if (opt.isVideoOnly && pairAudio != null) {
+                                            opt.qualityLabel.replace(" (video only)", "")
+                                        } else {
+                                            opt.qualityLabel
+                                        }
                                         DropdownMenuItem(
-                                            text = { Text("${opt.qualityLabel} (${opt.format})" + if (opt.url == activeStreamUrl) "  ✓" else "") },
+                                            text = { Text("$displayLabel (${opt.format})" + if (opt.url == activeStreamUrl) "  ✓" else "") },
                                             onClick = {
                                                 onSelectQuality(opt.url, pairAudio)
                                                 showQualityMenu = false
@@ -1289,14 +1294,15 @@ fun PlayerScreen(
                             Text("Stream error: $errorMessage", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val fallbackEngine = if (details?.resolvedBy == StreamEngine.YTDLP) StreamEngine.NEWPIPE else StreamEngine.YTDLP
                                 Button(onClick = onRetry) { Text("Retry") }
                                 Button(
-                                    onClick = { onSwitchEngine(StreamEngine.YTDLP) },
+                                    onClick = { onSwitchEngine(fallbackEngine) },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         contentColor = MaterialTheme.colorScheme.onBackground,
                                     ),
-                                ) { Text("Try yt-dlp") }
+                                ) { Text("Try ${fallbackEngine.shortLabel}") }
                             }
                         }
                     }

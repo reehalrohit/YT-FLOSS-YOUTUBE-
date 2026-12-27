@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
@@ -570,7 +571,9 @@ private fun YtFlossAppRoot(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (!anyPlayerExpanded) {
-                    Column {
+                    Column(
+                        modifier = if (subRoute != SubRoute.None) Modifier.navigationBarsPadding() else Modifier,
+                    ) {
                         val activeVideo = playerState.video
                         AnimatedVisibility(
                             visible = activeVideo != null,

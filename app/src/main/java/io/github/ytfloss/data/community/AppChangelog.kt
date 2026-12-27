@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.18",
+            title = "Download Fallback, Long VOD Playback & UI Polish",
+            highlights = listOf(
+                "Auto-fallback from NewPipe to yt-dlp + FFmpeg when no muxed video/direct audio stream is available (fixes failed HD/VOD downloads)",
+                "Improved download progress: indeterminate bar with 'Preparing / fetching stream info…', 'Merging & finalizing…', monotonic progress, and --concurrent-fragments 4",
+                "Fixed mini-player overlapping the Android 3-button navigation bar on sub-screens like Downloads",
+                "Hardened long VOD playback: MergingMediaSource period/duration clipping, automatic cache-bypass & muxed fallback on runtime errors, and clearer root-cause diagnostics",
+                "Fixed player error banner showing 'Try yt-dlp' while already on yt-dlp (now suggests 'Try NewPipe'), hid misleading '(video only)' labels when audio is auto-paired, and formatted YYYYMMDD upload dates",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.17",
             title = "Account Sign-In & Session Expiry Crash Fix",
             highlights = listOf(

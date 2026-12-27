@@ -113,8 +113,9 @@ class V0317Issue1SessionFixTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_17 first`() {
-        assertEquals("v0.3.17", AppChangelog.entries.first().version)
-        assertTrue(AppChangelog.entries.first().highlights.any { it.contains("Issue #1") })
+    fun `AppChangelog lists v0_3_17`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.17" }
+        assertEquals("v0.3.17", entry?.version)
+        assertTrue(entry?.highlights?.any { it.contains("Issue #1") } == true)
     }
 }

@@ -66,12 +66,13 @@ class DownloadWorker(
         val dao = app.database.downloadDao()
         val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         setForeground(createForegroundInfo(notificationId, taskId, title, 0))
-        dao.updateState(taskId, DownloadStatus.RUNNING.name, 0.02f, -1L, null, null)
+        dao.updateState(taskId, DownloadStatus.RUNNING.name, 0f, -1L, null, null)
 
         return try {
             var lastDbWriteMs = 0L
-            val result = when (engine) {
-                DownloadEngine.YTDLP -> app.ytDlpEngine.download(
+            var maxReportedProgress = 0f
+            val runYtDlp: suspend () -> kotlin.Result<String> = {
+                app.ytDlpEngine.download(
                     processId = taskId,
                     url = url,
                     title = title,
@@ -82,24 +83,51 @@ class DownloadWorker(
                     channelName = channelName,
                     customArgs = customArgs,
                 ) { progress, eta ->
+                    if (progress > maxReportedProgress) maxReportedProgress = progress
+                    val reported = maxReportedProgress
                     val now = System.currentTimeMillis()
-                    if (progress < 0.99f && (now - lastDbWriteMs) < 450L) return@download
+                    if (reported < 0.99f && (now - lastDbWriteMs) < 450L) return@download
                     lastDbWriteMs = now
-                    val pct = (progress * 100).toInt().coerceIn(0, 100)
+                    val pct = (reported * 100).toInt().coerceIn(0, 100)
                     notifyProgress(notificationId, taskId, title, pct, Formatters.formatEta(eta))
                     dbScope.launch {
-                        dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, eta, null, null)
+                        dao.updateState(taskId, DownloadStatus.RUNNING.name, reported, eta, null, null)
                     }
                 }
+            }
 
-                DownloadEngine.NEWPIPE -> downloadViaNewPipe(url, title, mode, qualityLabel) { progress ->
-                    val now = System.currentTimeMillis()
-                    if (progress < 0.99f && (now - lastDbWriteMs) < 450L) return@downloadViaNewPipe
-                    lastDbWriteMs = now
-                    val pct = (progress * 100).toInt().coerceIn(0, 100)
-                    notifyProgress(notificationId, taskId, title, pct, "")
-                    dbScope.launch {
-                        dao.updateState(taskId, DownloadStatus.RUNNING.name, progress, -1L, null, null)
+            val result = when (engine) {
+                DownloadEngine.YTDLP -> runYtDlp()
+
+                DownloadEngine.NEWPIPE -> {
+                    val npResult = downloadViaNewPipe(url, title, mode, qualityLabel) { progress ->
+                        if (progress > maxReportedProgress) maxReportedProgress = progress
+                        val reported = maxReportedProgress
+                        val now = System.currentTimeMillis()
+                        if (reported < 0.99f && (now - lastDbWriteMs) < 450L) return@downloadViaNewPipe
+                        lastDbWriteMs = now
+                        val pct = (reported * 100).toInt().coerceIn(0, 100)
+                        notifyProgress(notificationId, taskId, title, pct, "")
+                        dbScope.launch {
+                            dao.updateState(taskId, DownloadStatus.RUNNING.name, reported, -1L, null, null)
+                        }
+                    }
+                    val npErr = npResult.exceptionOrNull()
+                    val shouldFallbackToYtDlp = npResult.isFailure && npErr != null &&
+                        npErr !is CancellationException &&
+                        (
+                            npErr.message?.contains("No muxed video stream", ignoreCase = true) == true ||
+                                npErr.message?.contains("No direct audio stream", ignoreCase = true) == true ||
+                                npErr.message?.contains("HTTP 403", ignoreCase = true) == true
+                            )
+                    if (shouldFallbackToYtDlp) {
+                        maxReportedProgress = 0f
+                        dao.updateEngine(taskId, DownloadEngine.YTDLP.name)
+                        dao.updateState(taskId, DownloadStatus.RUNNING.name, 0f, -1L, null, null)
+                        notifyProgress(notificationId, taskId, title, 0, "Switching to yt-dlp…")
+                        runYtDlp()
+                    } else {
+                        npResult
                     }
                 }
             }
@@ -149,12 +177,12 @@ class DownloadWorker(
             val maxHeight = qualityLabel.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 720
             val stream = if (mode == DownloadMode.AUDIO) {
                 details.audioStreams.filter { !it.isHls && !it.isDash }.maxByOrNull { it.bitrateKbps }
-                    ?: error("No direct audio stream found by NewPipe; try yt-dlp")
+                    ?: error("No direct audio stream found by NewPipe; switching to yt-dlp")
             } else {
                 val muxed = details.videoStreams.filter { !it.isVideoOnly && !it.isHls && !it.isDash }
                 muxed.filter { it.height in 1..maxHeight }.maxByOrNull { it.height }
                     ?: muxed.maxByOrNull { it.height }
-                    ?: error("No muxed video stream found; try yt-dlp + FFmpeg for adaptive HD merging")
+                    ?: error("No muxed video stream found; switching to yt-dlp + FFmpeg")
             }
 
             val dir = File(

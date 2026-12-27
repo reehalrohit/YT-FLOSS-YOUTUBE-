@@ -311,10 +311,12 @@ object SharedPlayerHolder {
             )
             if (audioMime == null) {
                 val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(liveRetryPolicy)
                     .createMediaSource(primaryItem)
                 val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(liveRetryPolicy)
                     .createMediaSource(MediaItem.fromUri(pairedAudioUrl))
-                return MergingMediaSource(videoSource, audioSource)
+                return MergingMediaSource(true, true, videoSource, audioSource)
             }
         }
 

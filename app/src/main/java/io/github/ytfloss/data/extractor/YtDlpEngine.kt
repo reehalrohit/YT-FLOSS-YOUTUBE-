@@ -198,7 +198,7 @@ class YtDlpEngine(
             thumbnailUrl = info.thumbnail,
             viewCount = info.viewCount?.toLongOrNull() ?: -1L,
             likeCount = info.likeCount?.toLongOrNull() ?: -1L,
-            uploadedText = info.uploadDate.orEmpty(),
+            uploadedText = Formatters.formatUploadDate(info.uploadDate.orEmpty()),
             durationSeconds = info.duration.toLong().coerceAtLeast(0L),
             isLive = inferredLive,
             hlsUrl = hlsUrl,
@@ -233,6 +233,7 @@ class YtDlpEngine(
             val request = YoutubeDLRequest(url)
             request.addOption("--no-mtime")
             request.addOption("--newline")
+            request.addOption("--concurrent-fragments", "4")
             request.addOption("-o", template)
             cookiesFileProvider?.invoke()?.takeIf { it.exists() && it.length() > 0L }?.let { cookiesFile ->
                 request.addOption("--cookies", cookiesFile.absolutePath)
@@ -282,7 +283,9 @@ class YtDlpEngine(
             }
 
             YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, _ ->
-                onProgress((progress / 100f).coerceIn(0f, 1f), etaInSeconds)
+                if (progress > 0f) {
+                    onProgress((progress / 100f).coerceIn(0f, 1f), etaInSeconds)
+                }
             }
 
             // Locate the most recently written output matching safeName
@@ -465,7 +468,7 @@ class YtDlpEngine(
                 thumbnailUrl = obj.str("thumbnail").takeIf { it.isNotBlank() },
                 viewCount = viewCount,
                 likeCount = likeCount,
-                uploadedText = obj.str("upload_date"),
+                uploadedText = Formatters.formatUploadDate(obj.str("upload_date")),
                 durationSeconds = if (isLive) 0L else durationSec,
                 isLive = isLive || (durationSec <= 0L && (!hlsUrl.isNullOrBlank() || !dashUrl.isNullOrBlank())),
                 hlsUrl = hlsUrl,

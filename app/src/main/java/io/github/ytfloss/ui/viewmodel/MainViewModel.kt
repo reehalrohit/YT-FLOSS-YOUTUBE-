@@ -191,6 +191,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastAutoFallbackVideoId: String? = null
     private var triedAltManifestForVideoId: String? = null
     private var lastHttpRefreshVideoId: String? = null
+    private var lastCacheBypassVideoId: String? = null
+    private var lastMuxedFallbackVideoId: String? = null
     private var scrobbledVideoId: String? = null
     private var nowPlayingSentVideoId: String? = null
     private var currentTrackStartedSec: Long = 0L
@@ -536,9 +538,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
-            // 4. Surface a clear error instead of leaving a silent black frame
-            val msg = error.localizedMessage?.takeIf { it.isNotBlank() }
+            // 3c. Cache-bypass retry (handles SimpleCache contention/eviction errors on multi-hour VODs)
+            if (video != null &&
+                !isCurrentVideoLive() &&
+                settings.value.streamCacheEnabled &&
+                !state.activeStreamUrl.isNullOrBlank() &&
+                lastCacheBypassVideoId != video.id &&
+                (error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.cause?.javaClass?.simpleName?.contains("Cache", ignoreCase = true) == true)
+            ) {
+                lastCacheBypassVideoId = video.id
+                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                _playerState.update { it.copy(errorMessage = null, isBuffering = true) }
+                startExoPlayback(
+                    video = video,
+                    videoOrAudioUrl = state.activeStreamUrl,
+                    pairedAudioUrl = state.activeAudioUrl,
+                    subtitle = state.activeSubtitle,
+                    isLive = false,
+                    seekToMs = resumePos,
+                    hlsUrlHint = details?.hlsUrl,
+                    dashUrlHint = details?.dashUrl,
+                    forceBypassDiskCache = true,
+                )
+                return
+            }
+
+            // 3d. Fallback from MergingMediaSource (adaptive video+audio) to best muxed stream on runtime errors
+            if (video != null &&
+                details != null &&
+                !state.activeAudioUrl.isNullOrBlank() &&
+                lastMuxedFallbackVideoId != video.id
+            ) {
+                val muxedFallback = details.videoStreams
+                    .filter { !it.isVideoOnly && !it.isHls && !it.isDash && it.url.isNotBlank() }
+                    .maxByOrNull { it.height }
+                if (muxedFallback != null) {
+                    lastMuxedFallbackVideoId = video.id
+                    val resumePos = if (isCurrentVideoLive()) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
+                    _toastMessage.value = "Switched to ${muxedFallback.qualityLabel} for stable playback"
+                    _playerState.update {
+                        it.copy(
+                            activeStreamUrl = muxedFallback.url,
+                            activeAudioUrl = null,
+                            errorMessage = null,
+                            isBuffering = true,
+                        )
+                    }
+                    startExoPlayback(
+                        video = video,
+                        videoOrAudioUrl = muxedFallback.url,
+                        pairedAudioUrl = null,
+                        subtitle = state.activeSubtitle,
+                        isLive = isCurrentVideoLive(),
+                        seekToMs = resumePos,
+                        hlsUrlHint = details.hlsUrl,
+                        dashUrlHint = details.dashUrl,
+                        forceBypassDiskCache = true,
+                    )
+                    return
+                }
+            }
+
+            // 4. Surface a clear error (with root cause hint if generic) instead of a silent black frame
+            val baseMsg = error.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: error.errorCodeName
+            val causeHint = error.cause?.let { c ->
+                val detail = c.message?.takeIf { it.isNotBlank() }?.take(80)
+                if (detail != null) "${c.javaClass.simpleName}: $detail" else c.javaClass.simpleName
+            }
+            val msg = if (causeHint != null && baseMsg.contains("Unexpected runtime error", ignoreCase = true)) {
+                "$baseMsg ($causeHint)"
+            } else {
+                baseMsg
+            }
             _playerState.update {
                 it.copy(
                     isLoading = false,
@@ -1032,6 +1106,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastAutoFallbackVideoId = null
             triedAltManifestForVideoId = null
             lastHttpRefreshVideoId = null
+            lastCacheBypassVideoId = null
+            lastMuxedFallbackVideoId = null
         }
 
         startPlaybackService()
@@ -1238,12 +1314,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         seekToMs: Long = 0L,
         hlsUrlHint: String? = _playerState.value.details?.hlsUrl,
         dashUrlHint: String? = _playerState.value.details?.dashUrl,
+        forceBypassDiskCache: Boolean = false,
     ) {
         val metadata = MediaMetadata.Builder()
             .setTitle(video.title)
             .setArtist(video.channelName)
             .setArtworkUri(video.thumbnailUrl?.let(Uri::parse))
             .build()
+
+        val durationSec = _playerState.value.details?.durationSeconds?.takeIf { it > 0L } ?: video.durationSeconds
+        val isLongMergedVod = !isLive && !pairedAudioUrl.isNullOrBlank() && durationSec > 3600L
 
         val source = SharedPlayerHolder.buildMediaSource(
             primaryUrl = videoOrAudioUrl,
@@ -1254,7 +1334,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hlsUrlHint = hlsUrlHint,
             dashUrlHint = dashUrlHint,
             context = app,
-            useDiskCache = settings.value.streamCacheEnabled,
+            useDiskCache = settings.value.streamCacheEnabled && !forceBypassDiskCache && !isLongMergedVod,
         )
 
         fadeInJob?.cancel()
