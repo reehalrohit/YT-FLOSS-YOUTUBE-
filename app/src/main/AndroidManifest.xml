@@ -31,7 +31,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.YtFloss"
         android:usesCleartextTraffic="false"
-        tools:targetApi="35">
+        tools:targetApi="37">
 
         <activity
             android:name=".MainActivity"

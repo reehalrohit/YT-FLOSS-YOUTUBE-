@@ -20,7 +20,7 @@
     </a>
   </p>
   <p>
-    <img alt="Android 7.0+" src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white&labelColor=111114">
+    <img alt="Android 10–17" src="https://img.shields.io/badge/Android-10%E2%80%9317-3DDC84?style=flat-square&logo=android&logoColor=white&labelColor=111114">
     <img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-white?style=flat-square&labelColor=111114">
     <img alt="Signed APKs" src="https://img.shields.io/badge/Signed-SHA--256%20Verified-4ADE80?style=flat-square&labelColor=111114">
     <img alt="Dual Engine" src="https://img.shields.io/badge/Engines-NewPipe%20%2B%20yt--dlp-FF9F43?style=flat-square&labelColor=111114">
@@ -49,7 +49,7 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 | Emulators / x86_64 tablets (`x86_64`) | `yt-floss-v*-x86_64.apk` | Emulators |
 | Any device (universal, larger file) | `yt-floss-v*.apk` | If unsure |
 
-- **Minimum requirement:** Android 7.0 (API 24) or higher.
+- **Supported Android versions:** Android 10 (API 29) through Android 17 (API 37).
 - Every release includes `checksums.txt` with SHA-256 hashes for all APKs.
 - Releases are automatically signed with **V1 + V2 + V3 APK Signature Schemes** and strictly verified in CI (`apksigner` + `unzip -tq` + certificate SHA-256 check) for seamless in-place updates and broad tool compatibility.
 
@@ -121,8 +121,8 @@ Grab the latest signed APK from [**GitHub Releases**](https://github.com/reehalr
 
 ### Prerequisites
 - JDK 17+ (JDK 21 supported)
-- Android SDK with Platform 35 (`ANDROID_HOME` configured)
-- Gradle 8.8+ (or Android Studio Ladybug+)
+- Android SDK with Platform 37.0 (`ANDROID_HOME` configured)
+- Gradle 9.3.1+ (with Android SDK Platform `37.0` / AGP `9.1.1`)
 
 ### Run Tests & Debug Build
 

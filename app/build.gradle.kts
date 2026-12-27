@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -8,14 +7,14 @@ plugins {
 
 android {
     namespace = "io.github.ytfloss"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.ytfloss"
-        minSdk = 24
-        targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 20
-        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.3.15"
+        minSdk = 29
+        targetSdk = 37
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 21
+        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.3.16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -81,10 +80,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {

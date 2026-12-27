@@ -48,8 +48,8 @@ class V0315LiveSeekTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_15 first with non-empty highlights`() {
-        assertEquals("v0.3.15", AppChangelog.entries.first().version)
-        assertTrue(AppChangelog.entries.first().highlights.isNotEmpty())
+    fun `AppChangelog lists v0_3_15 with non-empty highlights`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.15" }
+        assertTrue(entry != null && entry.highlights.isNotEmpty())
     }
 }

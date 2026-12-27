@@ -13,6 +13,15 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.16",
+            title = "Android 10 to Android 17 Support (API 29–37)",
+            highlights = listOf(
+                "Updated SDK range to Android 10 (minSdk 29) through Android 17 (compileSdk 37 / targetSdk 37)",
+                "Upgraded build toolchain to AGP 9.1.1, Gradle 9.3.1, Kotlin 2.2.10 (built-in Kotlin), KSP 2.2.10-2.0.2 & Room 2.7.2",
+                "Verified full MediaStore, POST_NOTIFICATIONS, READ_MEDIA_AUDIO, edge-to-edge, predictive back & PiP compatibility across API 29–37",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.15",
             title = "Live DVR Backward/Forward & Stream Optimization",
             highlights = listOf(

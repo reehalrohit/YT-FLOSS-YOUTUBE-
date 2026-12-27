@@ -18,10 +18,17 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Ensure Android 17 (API 37.0) SDK is installed
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.0" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.8'
+          gradle-version: '9.3.1'
 
       - name: Run unit tests & build debug APKs
         run: gradle --no-daemon testDebugUnitTest assembleDebug
@@ -34,7 +41,7 @@ jobs:
           for apk in app/build/outputs/apk/debug/*.apk; do
             echo "=== Verifying $apk ==="
             unzip -tq "$apk"
-            "$APKSIGNER" verify --verbose --min-sdk-version 24 "$apk" | grep -E "Verifies|Verified using v[123] scheme"
+            "$APKSIGNER" verify --verbose --min-sdk-version 29 "$apk" | grep -E "Verifies|Verified using v[123] scheme"
           done
 
       - name: Upload debug APKs

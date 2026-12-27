@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.15)'
+        description: 'Release tag (e.g. v0.3.16)'
         required: true
-        default: 'v0.3.15'
+        default: 'v0.3.16'
 
 permissions:
   contents: write
@@ -39,10 +39,17 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Ensure Android 17 (API 37.0) SDK is installed
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.0" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.8'
+          gradle-version: '9.3.1'
 
       - name: Run unit tests & build unsigned release APKs
         run: |
@@ -129,8 +136,8 @@ jobs:
               echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || { echo "::error::V3 signature missing on $OUT"; exit 1; }
               echo "$VERIFY_OUT" | grep -qi "$EXPECTED_CERT_SHA256" || { echo "::error::Unexpected signing certificate digest on $OUT"; exit 1; }
 
-              echo "=== Verifying Android 7.0+ signature of $OUT (min-sdk 24) ==="
-              "$APKSIGNER" verify --min-sdk-version 24 "$OUT"
+              echo "=== Verifying Android 10+ signature of $OUT (min-sdk 29) ==="
+              "$APKSIGNER" verify --min-sdk-version 29 "$OUT"
               SIGNED_COUNT=$((SIGNED_COUNT + 1))
             fi
           done
