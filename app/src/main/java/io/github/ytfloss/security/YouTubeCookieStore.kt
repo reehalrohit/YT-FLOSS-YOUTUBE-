@@ -152,6 +152,17 @@ class YouTubeCookieStore(private val context: Context) {
             ?: getCookieValue("__Secure-3PAPISID")
             ?: getCookieValue("__Secure-1PAPISID")
 
+    fun buildAuthorizationHeader(
+        origin: String = "https://www.youtube.com",
+        timestampSec: Long = System.currentTimeMillis() / 1000L,
+    ): String? = buildMultiSchemeAuthorizationHeader(
+        sapisid = getCookieValue("SAPISID"),
+        secure1pSapisid = getCookieValue("__Secure-1PAPISID"),
+        secure3pSapisid = getCookieValue("__Secure-3PAPISID"),
+        origin = origin,
+        timestampSec = timestampSec,
+    )
+
     fun getRuntimeNetscapeFile(): File? {
         synchronized(lock) {
             if (cachedCookies.isEmpty()) return null
@@ -310,12 +321,40 @@ class YouTubeCookieStore(private val context: Context) {
             sapisid: String,
             origin: String = "https://www.youtube.com",
             timestampSec: Long = System.currentTimeMillis() / 1000L,
+        ): String = buildSapisidHashToken("SAPISIDHASH", sapisid, origin, timestampSec)
+
+        private fun buildSapisidHashToken(
+            scheme: String,
+            sapisid: String,
+            origin: String,
+            timestampSec: Long,
         ): String {
             val clean = sapisid.trim()
             val payload = "$timestampSec $clean $origin"
             val digest = MessageDigest.getInstance("SHA-1").digest(payload.toByteArray(Charsets.UTF_8))
             val hex = digest.joinToString("") { "%02x".format(it) }
-            return "SAPISIDHASH ${timestampSec}_$hex"
+            return "$scheme ${timestampSec}_$hex"
+        }
+
+        fun buildMultiSchemeAuthorizationHeader(
+            sapisid: String?,
+            secure1pSapisid: String?,
+            secure3pSapisid: String?,
+            origin: String = "https://www.youtube.com",
+            timestampSec: Long = System.currentTimeMillis() / 1000L,
+        ): String? {
+            val parts = buildList {
+                sapisid?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    add(buildSapisidHashToken("SAPISIDHASH", it, origin, timestampSec))
+                }
+                secure1pSapisid?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    add(buildSapisidHashToken("SAPISID1PHASH", it, origin, timestampSec))
+                }
+                secure3pSapisid?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    add(buildSapisidHashToken("SAPISID3PHASH", it, origin, timestampSec))
+                }
+            }
+            return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
         }
 
         /**

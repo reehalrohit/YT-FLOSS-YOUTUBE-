@@ -2204,6 +2204,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var likedMusicAdded = 0
             var playlistsSynced = 0
             var firstError: String? = null
+            var sessionExpired = false
+
+            fun recordError(err: Throwable) {
+                if (firstError == null) firstError = err.message
+                if (io.github.ytfloss.data.community.YouTubeInnerTubeClient.isSessionExpiredError(err)) {
+                    sessionExpired = true
+                }
+            }
 
             // 0. Account profile (display name / handle / avatar)
             innerTubeClient.fetchAccountProfile(region)
@@ -2214,64 +2222,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         profileAvatar = profile.avatarUrl
                     }
                 }
-
-            // 1. Personalized Home recommendations
-            innerTubeClient.fetchHomeRecommendations(region)
-                .onSuccess { recs ->
-                    if (recs.isNotEmpty()) {
-                        recsCount = recs.size
-                        withContext(Dispatchers.IO) { HomeFeedCache.save(app, recs) }
-                        if (_homeState.value.selectedCategory == "All" || _homeState.value.selectedCategory == "For You") {
-                            _homeState.update { it.copy(items = recs, isLoading = false, errorMessage = null) }
-                        }
+                .onFailure { err ->
+                    if (io.github.ytfloss.data.community.YouTubeInnerTubeClient.isSessionExpiredError(err)) {
+                        recordError(err)
                     }
                 }
-                .onFailure { firstError = firstError ?: it.message }
+
+            // 1. Personalized Home recommendations
+            if (!sessionExpired) {
+                innerTubeClient.fetchHomeRecommendations(region)
+                    .onSuccess { recs ->
+                        if (recs.isNotEmpty()) {
+                            recsCount = recs.size
+                            withContext(Dispatchers.IO) { HomeFeedCache.save(app, recs) }
+                            if (_homeState.value.selectedCategory == "All" || _homeState.value.selectedCategory == "For You") {
+                                _homeState.update { it.copy(items = recs, isLoading = false, errorMessage = null) }
+                            }
+                        }
+                    }
+                    .onFailure { recordError(it) }
+            }
 
             // 2. Watch History (respect local Incognito / pauseWatchHistory setting)
-            if (!settings.value.pauseWatchHistory) {
+            if (!sessionExpired && !settings.value.pauseWatchHistory) {
                 innerTubeClient.fetchWatchHistory(region)
                     .onSuccess { hist ->
                         histAdded = repo.syncAccountHistory(hist)
                     }
-                    .onFailure { firstError = firstError ?: it.message }
+                    .onFailure { recordError(it) }
             }
 
             // 3. Subscribed channels list (FEchannels)
-            innerTubeClient.fetchSubscribedChannels(region)
-                .onSuccess { channels ->
-                    subsAdded = repo.syncSubscribedChannels(channels)
-                }
-                .onFailure { firstError = firstError ?: it.message }
+            if (!sessionExpired) {
+                innerTubeClient.fetchSubscribedChannels(region)
+                    .onSuccess { channels ->
+                        subsAdded = repo.syncSubscribedChannels(channels)
+                    }
+                    .onFailure { recordError(it) }
+            }
 
             // 4. Watch Later (WL), Liked Videos (LL), and Liked Music (LM)
-            innerTubeClient.fetchPlaylistVideos("WL", region)
-                .onSuccess { wl -> wlAdded = repo.syncSavedBucket(MediaRepository.BUCKET_WATCH_LATER, wl) }
-            innerTubeClient.fetchPlaylistVideos("LL", region)
-                .onSuccess { ll -> likedAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_VIDEO, ll) }
-            innerTubeClient.fetchPlaylistVideos("LM", region)
-                .onSuccess { lm -> likedMusicAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_MUSIC, lm.map { it.copy(isMusic = true) }) }
+            if (!sessionExpired) {
+                innerTubeClient.fetchPlaylistVideos("WL", region)
+                    .onSuccess { wl -> wlAdded = repo.syncSavedBucket(MediaRepository.BUCKET_WATCH_LATER, wl) }
+                    .onFailure { recordError(it) }
+            }
+            if (!sessionExpired) {
+                innerTubeClient.fetchPlaylistVideos("LL", region)
+                    .onSuccess { ll -> likedAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_VIDEO, ll) }
+                    .onFailure { recordError(it) }
+            }
+            if (!sessionExpired) {
+                innerTubeClient.fetchPlaylistVideos("LM", region)
+                    .onSuccess { lm -> likedMusicAdded = repo.syncSavedBucket(MediaRepository.BUCKET_LIKED_MUSIC, lm.map { it.copy(isMusic = true) }) }
+                    .onFailure { recordError(it) }
+            }
 
             // 5. Custom user Playlists (cap at 20 to stay polite with rate limits)
-            innerTubeClient.fetchAccountPlaylists(region)
-                .onSuccess { summaries ->
-                    for (pl in summaries.take(20)) {
-                        val videos = innerTubeClient.fetchPlaylistVideos(pl.playlistId, region).getOrNull().orEmpty()
-                        if (videos.isNotEmpty()) {
-                            repo.syncAccountPlaylist(pl.title, videos)
-                            playlistsSynced++
+            if (!sessionExpired) {
+                innerTubeClient.fetchAccountPlaylists(region)
+                    .onSuccess { summaries ->
+                        for (pl in summaries.take(20)) {
+                            val videos = innerTubeClient.fetchPlaylistVideos(pl.playlistId, region).getOrNull().orEmpty()
+                            if (videos.isNotEmpty()) {
+                                repo.syncAccountPlaylist(pl.title, videos)
+                                playlistsSynced++
+                            }
                         }
                     }
-                }
-                .onFailure { firstError = firstError ?: it.message }
+                    .onFailure { recordError(it) }
+            }
 
             // 6. Refresh account subscriptions video feed
-            innerTubeClient.fetchSubscriptionsFeed(region)
-                .onSuccess { subFeed ->
-                    if (subFeed.isNotEmpty()) {
-                        _subsFeed.value = (subFeed + _subsFeed.value).distinctBy { it.id }
+            if (!sessionExpired) {
+                innerTubeClient.fetchSubscriptionsFeed(region)
+                    .onSuccess { subFeed ->
+                        if (subFeed.isNotEmpty()) {
+                            _subsFeed.value = (subFeed + _subsFeed.value).distinctBy { it.id }
+                        }
                     }
-                }
+            }
 
             val summaryParts = buildList {
                 if (recsCount > 0) add("$recsCount recs")

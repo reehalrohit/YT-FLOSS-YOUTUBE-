@@ -13,11 +13,21 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.17",
+            title = "Account Sign-In & Session Expiry Crash Fix",
+            highlights = listOf(
+                "Fixed crash on account sign-in/sync when YouTube returned a logged-out response (Issue #1: uncaught IllegalStateException in fetchAccountPlaylists & fetchAccountProfile)",
+                "Stopped account sync immediately on expired-session errors instead of firing redundant failed requests",
+                "Sent multi-scheme SAPISIDHASH, SAPISID1PHASH & SAPISID3PHASH Authorization headers for InnerTube requests",
+                "Waited for YouTube-scoped cookies (not accounts.google.com alone) before marking WebView sign-in ready, and exported https://youtube.com cookies too",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.16",
             title = "Android 10 to Android 17 Support (API 29–37)",
             highlights = listOf(
                 "Updated SDK range to Android 10 (minSdk 29) through Android 17 (compileSdk 37 / targetSdk 37)",
-                "Upgraded build toolchain to AGP 9.1.1, Gradle 9.3.1, Kotlin 2.2.10 (built-in Kotlin), KSP 2.2.10-2.0.2 & Room 2.7.2",
+                "Upgraded build toolchain to AGP 9.1.1, Gradle 9.3.1, Kotlin 2.2.10 (built-in Kotlin), KSP 2.3.6 & Room 2.7.2",
                 "Verified full MediaStore, POST_NOTIFICATIONS, READ_MEDIA_AUDIO, edge-to-edge, predictive back & PiP compatibility across API 29–37",
             ),
         ),

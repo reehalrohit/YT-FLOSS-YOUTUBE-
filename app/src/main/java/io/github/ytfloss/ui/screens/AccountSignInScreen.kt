@@ -91,12 +91,12 @@ private fun isAllowedAuthUrl(uri: Uri?): Boolean {
     return ALLOWED_WEBVIEW_BASE_HOSTS.any { base -> host == base || host.endsWith(".$base") }
 }
 
-private fun extractWebViewCookieHeader(): String {
+private fun extractWebViewYouTubeCookieHeader(): String {
     val cm = CookieManager.getInstance()
     cm.flush()
-    val ytCookies = cm.getCookie("https://www.youtube.com").orEmpty()
+    val rootYtCookies = cm.getCookie("https://youtube.com").orEmpty()
     val mYtCookies = cm.getCookie("https://m.youtube.com").orEmpty()
-    val googleCookies = cm.getCookie("https://accounts.google.com").orEmpty()
+    val ytCookies = cm.getCookie("https://www.youtube.com").orEmpty()
     val byName = linkedMapOf<String, String>()
     fun merge(raw: String) {
         raw.split(";").forEach { pair ->
@@ -108,7 +108,7 @@ private fun extractWebViewCookieHeader(): String {
             }
         }
     }
-    merge(googleCookies)
+    merge(rootYtCookies)
     merge(mYtCookies)
     merge(ytCookies)
     return byName.entries.joinToString("; ") { "${it.key}=${it.value}" }
@@ -120,6 +120,7 @@ private fun extractWebViewNetscapeCookies(): String {
     val domains = listOf(
         "https://www.youtube.com" to ".youtube.com",
         "https://m.youtube.com" to ".youtube.com",
+        "https://youtube.com" to ".youtube.com",
         "https://accounts.google.com" to ".google.com",
     )
     val seen = linkedSetOf<String>()
@@ -297,7 +298,14 @@ fun AccountSignInScreen(
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     isLoadingPage = false
-                                    val header = extractWebViewCookieHeader()
+                                    val header = extractWebViewYouTubeCookieHeader()
+                                    val parsed = YouTubeCookieStore.parseCookieHeader(header)
+                                    sessionDetected = YouTubeCookieStore.hasYouTubeAuthCookies(parsed)
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    val header = extractWebViewYouTubeCookieHeader()
                                     val parsed = YouTubeCookieStore.parseCookieHeader(header)
                                     sessionDetected = YouTubeCookieStore.hasYouTubeAuthCookies(parsed)
                                 }

@@ -49,13 +49,28 @@ data class AccountProfile(
  *
  * Cookies & SAPISID are never logged or sent outside https://www.youtube.com.
  */
-class YouTubeInnerTubeClient(
-    private val cookieStore: YouTubeCookieStore,
-    private val client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
+class YouTubeInnerTubeClient internal constructor(
+    private val cookieHeaderProvider: (url: String) -> String?,
+    private val authorizationHeaderProvider: (origin: String) -> String?,
+    private val client: OkHttpClient,
 ) {
+    constructor(
+        cookieStore: YouTubeCookieStore,
+        client: OkHttpClient = OkHttpNewPipeDownloader.sharedClient,
+    ) : this(
+        cookieHeaderProvider = { url -> cookieStore.cookieHeaderForUrl(url) },
+        authorizationHeaderProvider = { origin -> cookieStore.buildAuthorizationHeader(origin) },
+        client = client,
+    )
+
+    class SessionExpiredException(message: String = SESSION_EXPIRED_MESSAGE) : IllegalStateException(message)
+
     suspend fun fetchAccountProfile(regionCode: String = "IN"): Result<AccountProfile?> =
         postInnerTube(ACCOUNT_MENU_URL, browseId = null, continuation = null, regionCode = regionCode)
-            .map { parseAccountProfile(it) }
+            .mapCatching {
+                ensureLoggedIn(it)
+                parseAccountProfile(it)
+            }
 
     suspend fun fetchHomeRecommendations(regionCode: String = "IN"): Result<List<VideoItem>> =
         browseVideos("FEwhat_to_watch", regionCode, maxItems = 80, followPages = 1)
@@ -90,12 +105,18 @@ class YouTubeInnerTubeClient(
 
     suspend fun fetchAccountPlaylists(regionCode: String = "IN"): Result<List<AccountPlaylistSummary>> {
         val first = browseJson("FEplaylist_aggregation", regionCode)
-            .onSuccess { ensureLoggedIn(it) }
-            .map { parsePlaylists(it) }
+            .mapCatching { root ->
+                ensureLoggedIn(root)
+                parsePlaylists(root)
+            }
         if (first.isSuccess && !first.getOrNull().isNullOrEmpty()) {
             return first
         }
-        return browseJson("FElibrary", regionCode).map { root ->
+        val firstError = first.exceptionOrNull()
+        if (firstError != null && isSessionExpiredError(firstError)) {
+            return Result.failure(firstError)
+        }
+        return browseJson("FElibrary", regionCode).mapCatching { root ->
             ensureLoggedIn(root)
             parsePlaylists(root)
         }
@@ -138,7 +159,7 @@ class YouTubeInnerTubeClient(
         regionCode: String,
     ): Result<JsonObject> = withContext(Dispatchers.IO) {
         runCatching {
-            val cookieHeader = cookieStore.cookieHeaderForUrl(url)
+            val cookieHeader = cookieHeaderProvider(url)
             require(!cookieHeader.isNullOrBlank()) { "Sign in to sync YouTube account data" }
 
             val gl = regionCode.trim().uppercase(Locale.ROOT).ifBlank { "IN" }
@@ -167,14 +188,14 @@ class YouTubeInnerTubeClient(
                 .header("X-Goog-AuthUser", "0")
                 .header("Cookie", cookieHeader)
 
-            cookieStore.getSapisid()?.takeIf { it.isNotBlank() }?.let { sapisid ->
-                reqBuilder.header("Authorization", YouTubeCookieStore.buildSapisidHashHeader(sapisid, ORIGIN))
+            authorizationHeaderProvider(ORIGIN)?.takeIf { it.isNotBlank() }?.let { authHeader ->
+                reqBuilder.header("Authorization", authHeader)
             }
 
             client.newCall(reqBuilder.build()).execute().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (res.code == 401 || res.code == 403) {
-                    error("YouTube session expired (HTTP ${res.code}) — sign in again")
+                    throw SessionExpiredException("YouTube session expired (HTTP ${res.code}) — sign in again")
                 }
                 if (!res.isSuccessful) {
                     error("YouTube sync failed (HTTP ${res.code})")
@@ -186,17 +207,22 @@ class YouTubeInnerTubeClient(
 
     private fun ensureLoggedIn(root: JsonObject) {
         if (isLoggedOutResponse(root)) {
-            error("YouTube session expired — please sign in again in YouTube Account")
+            throw SessionExpiredException()
         }
     }
 
     companion object {
+        const val SESSION_EXPIRED_MESSAGE = "YouTube session expired — please sign in again in YouTube Account"
         private const val ORIGIN = "https://www.youtube.com"
         private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
         private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"
         private const val WEB_CLIENT_VERSION = "2.20250301.00.00"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val json = Json { ignoreUnknownKeys = true }
+
+        fun isSessionExpiredError(err: Throwable?): Boolean =
+            err is SessionExpiredException ||
+                err?.message?.contains("session expired", ignoreCase = true) == true
 
         private val VIDEO_RENDERER_KEYS = setOf(
             "videoRenderer",
