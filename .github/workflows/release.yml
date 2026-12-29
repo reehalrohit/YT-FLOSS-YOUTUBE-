@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.18)'
+        description: 'Release tag (e.g. v0.3.19)'
         required: true
-        default: 'v0.3.18'
+        default: 'v0.3.19'
 
 permissions:
   contents: write
@@ -69,7 +69,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Align, sign (V1+V2+V3), strictly verify & generate SHA-256 checksums
+      - name: Optimize, align, sign (V1+V2+V3), strictly verify & generate SHA-256 checksums
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -78,6 +78,7 @@ jobs:
           set -euo pipefail
           EXPECTED_CERT_SHA256="6e02d4f3de167f646f0149838562ec830b1b06dc385c388f0a9e7756bc228e04"
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          AAPT2="$BUILD_TOOLS/aapt2"
           ZIPALIGN="$BUILD_TOOLS/zipalign"
           APKSIGNER="$BUILD_TOOLS/apksigner"
 
@@ -96,8 +97,17 @@ jobs:
               else
                 OUT="release-assets/yt-floss-${TAG}-${abi}.apk"
               fi
+              TMP_OPT="$RUNNER_TEMP/${abi}-opt.apk"
               TMP_ALIGNED="$RUNNER_TEMP/${abi}-aligned.apk"
-              "$ZIPALIGN" -p -f 4 "$SRC" "$TMP_ALIGNED"
+              "$AAPT2" optimize \
+                --collapse-resource-names \
+                --shorten-resource-paths \
+                --deduplicate-entry-values \
+                --resources-config-path app/resources.cfg \
+                -o "$TMP_OPT" \
+                "$SRC"
+              "$ZIPALIGN" -p -f 4 "$TMP_OPT" "$TMP_ALIGNED"
+              rm -f "$TMP_OPT"
               ALIGN_FLAG=""
               if "$APKSIGNER" sign --help 2>&1 | grep -q -- "--alignment-preserved"; then
                 ALIGN_FLAG="--alignment-preserved"
@@ -166,11 +176,14 @@ jobs:
           name: YT Floss ${{ steps.version.outputs.tag }}
           draft: false
           prerelease: false
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             release-assets/*.apk
             release-assets/checksums.txt
           body: |
+            ### Changelog
+            - Bug fixes
+
             ### Which APK should I download?
             - **Most phones (64-bit, recommended):** `yt-floss-${{ steps.version.outputs.tag }}-arm64-v8a.apk`
             - **Older 32-bit phones:** `yt-floss-${{ steps.version.outputs.tag }}-armeabi-v7a.apk`

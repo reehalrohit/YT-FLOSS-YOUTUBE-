@@ -13,6 +13,13 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.19",
+            title = "Bug Fixes",
+            highlights = listOf(
+                "Bug fixes",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.18",
             title = "Download Fallback, Long VOD Playback & UI Polish",
             highlights = listOf(

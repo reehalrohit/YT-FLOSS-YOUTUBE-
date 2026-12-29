@@ -23,13 +23,14 @@ object SignatureVerifier {
     }
 
     private fun verifyReleaseIntegrity(context: Context): Boolean {
-        if (context.packageName != EXPECTED_PACKAGE_NAME) return false
-        val digests = getSigningCertSha256List(context)
-        return matchesExpectedFingerprint(digests, EXPECTED_CERT_SHA256)
+        if (!AppGuard.isEnvironmentClean(context)) return false
+        val rawCerts = getSigningCertBytesList(context)
+        if (rawCerts.isEmpty()) return false
+        return rawCerts.all { AppGuard.isSignatureValid(it) }
     }
 
     @Suppress("DEPRECATION")
-    private fun getSigningCertSha256List(context: Context): List<String> {
+    private fun getSigningCertBytesList(context: Context): List<ByteArray> {
         return runCatching {
             val pm = context.packageManager
             val signatures: Array<out Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -41,9 +42,7 @@ object SignatureVerifier {
                 val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
                 pkgInfo.signatures
             }
-            signatures
-                ?.map { sig -> sha256Hex(sig.toByteArray()) }
-                .orEmpty()
+            signatures?.map { it.toByteArray() }.orEmpty()
         }.getOrDefault(emptyList())
     }
 
