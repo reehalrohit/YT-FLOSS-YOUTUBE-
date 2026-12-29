@@ -10,6 +10,17 @@ on:
         description: 'Release tag (e.g. v0.3.20)'
         required: true
         default: 'v0.3.20'
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.3.21)'
+        required: true
+        type: string
+      changelog_body:
+        description: 'Optional custom changelog markdown bullets'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -19,11 +30,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.event.inputs.tag || github.ref }}
 
       - name: Determine version
         id: version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_call" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
             TAG="${GITHUB_REF_NAME}"
@@ -165,6 +180,34 @@ jobs:
           ls -lh release-assets
           cat release-assets/checksums.txt
 
+      - name: Build release notes
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          CUSTOM_CHANGELOG: ${{ inputs.changelog_body }}
+        run: |
+          {
+            echo "### Changelog"
+            if [ -n "$CUSTOM_CHANGELOG" ]; then
+              printf '%s\n' "$CUSTOM_CHANGELOG"
+            else
+              echo "- Bug fixes and source updates"
+            fi
+            cat <<EOF
+
+          ### Which APK should I download?
+          - **Most phones (64-bit, recommended):** \`yt-floss-${TAG}-arm64-v8a.apk\`
+          - **Older 32-bit phones:** \`yt-floss-${TAG}-armeabi-v7a.apk\`
+          - **Emulators / x86 devices:** \`yt-floss-${TAG}-x86_64.apk\` / \`yt-floss-${TAG}-x86.apk\`
+          - **Any device (universal, larger):** \`yt-floss-${TAG}.apk\`
+
+          ### Verify Authenticity
+          All APKs are automatically signed with **V1 + V2 + V3** APK Signature Schemes and verified in CI.
+          Compare \`checksums.txt\` or inspect the APK signature certificate SHA-256 fingerprint:
+          \`6E:02:D4:F3:DE:16:7F:64:6F:01:49:83:85:62:EC:83:0B:1B:06:DC:38:5C:38:8F:0A:9E:77:56:BC:22:8E:04\`
+          EOF
+          } > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
       - name: Clean up temporary keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
@@ -177,22 +220,7 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: false
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
             release-assets/*.apk
             release-assets/checksums.txt
-          body: |
-            ### Changelog
-            - Bug fixes
-            - Flow-inspired on-device Taste Profile & Sources dashboard (time/day patterns, pause learning, export/import, mute topics/channels)
-            - Multi-source "For You" feed blending subscriptions, rotating topic discovery searches, trending & fresh exploration with diversity ranking
-            - "Why this?" recommendation breakdown sheet and "Not interested" action on video cards
-
-            ### Which APK should I download?
-            - **Most phones (64-bit, recommended):** `yt-floss-${{ steps.version.outputs.tag }}-arm64-v8a.apk`
-            - **Older 32-bit phones:** `yt-floss-${{ steps.version.outputs.tag }}-armeabi-v7a.apk`
-            - **Any device (universal, larger):** `yt-floss-${{ steps.version.outputs.tag }}.apk`
-
-            ### Verify Authenticity
-            All APKs are automatically signed with **V1 + V2 + V3** APK Signature Schemes and verified in CI.
-            Compare `checksums.txt` or inspect the APK signature certificate SHA-256 fingerprint:
-            `6E:02:D4:F3:DE:16:7F:64:6F:01:49:83:85:62:EC:83:0B:1B:06:DC:38:5C:38:8F:0A:9E:77:56:BC:22:8E:04`

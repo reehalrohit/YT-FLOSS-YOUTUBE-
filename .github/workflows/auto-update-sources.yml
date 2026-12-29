@@ -1,0 +1,258 @@
+name: Auto-Update Sources & Release
+
+on:
+  schedule:
+    # Check upstream extractor sources daily at 06:00 UTC (11:30 AM IST)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Force a new release even if dependency tags are unchanged'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-update-sources
+  cancel-in-progress: false
+
+jobs:
+  check-and-update:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.update.outputs.should_release }}
+      tag: ${{ steps.update.outputs.tag }}
+      changelog_body: ${{ steps.update.outputs.changelog_body }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Ensure Android 17 (API 37.0) SDK is installed
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.0" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Check upstream sources, verify build & cut release tag
+        id: update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RELEASE: ${{ github.event.inputs.force_release || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys, urllib.request
+          from pathlib import Path
+
+          def fetch_latest_tag(repo: str) -> str:
+              url = f"https://api.github.com/repos/{repo}/releases/latest"
+              req = urllib.request.Request(url, headers={
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "yt-floss-auto-updater",
+              })
+              token = os.environ.get("GH_TOKEN", "")
+              if token:
+                  req.add_header("Authorization", f"Bearer {token}")
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                      return str(data.get("tag_name", "")).strip()
+              except Exception as exc:
+                  print(f"::warning::Failed to query {repo}: {exc}")
+                  return ""
+
+          def parse_ver(raw: str):
+              cleaned = re.sub(r"^[vV]", "", raw.strip())
+              nums = re.findall(r"\d+", cleaned)
+              return tuple(int(n) for n in nums[:4]) if nums else ()
+
+          def is_newer(current: str, candidate: str) -> bool:
+              if not candidate:
+                  return False
+              c, n = parse_ver(current), parse_ver(candidate)
+              if not c or not n:
+                  return candidate != current
+              length = max(len(c), len(n))
+              c += (0,) * (length - len(c))
+              n += (0,) * (length - len(n))
+              return n > c
+
+          def set_output(key: str, value: str):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  if "\n" in value:
+                      delim = "EOF_YT_FLOSS_OUT"
+                      fh.write(f"{key}<<{delim}\n{value}\n{delim}\n")
+                  else:
+                      fh.write(f"{key}={value}\n")
+
+          def read_toml_ver(toml_text: str, key: str) -> str:
+              m = re.search(rf'^{re.escape(key)}\s*=\s*"([^"]+)"', toml_text, re.M)
+              return m.group(1) if m else ""
+
+          def replace_toml_ver(toml_text: str, key: str, new_val: str) -> str:
+              return re.sub(
+                  rf'^({re.escape(key)}\s*=\s*)"[^"]+"',
+                  rf'\1"{new_val}"',
+                  toml_text,
+                  count=1,
+                  flags=re.M,
+              )
+
+          def run_gradle_verify() -> bool:
+              proc = subprocess.run(
+                  ["gradle", "--no-daemon", "testDebugUnitTest", "assembleRelease"],
+                  check=False,
+              )
+              return proc.returncode == 0
+
+          def next_patch_tag() -> str:
+              out = subprocess.check_output(
+                  ["git", "tag", "--list", "v*", "--sort=-version:refname"],
+                  text=True,
+              ).strip()
+              tags = [t.strip() for t in out.splitlines() if re.match(r"^v\d+\.\d+\.\d+$", t.strip())]
+              latest = tags[0] if tags else "v0.3.20"
+              major, minor, patch = (int(x) for x in latest[1:].split("."))
+              return f"v{major}.{minor}.{patch + 1}"
+
+          toml_path = Path("gradle/libs.versions.toml")
+          orig_toml = toml_path.read_text(encoding="utf-8")
+
+          cur_newpipe = read_toml_ver(orig_toml, "newpipeExtractor")
+          cur_ytdl = read_toml_ver(orig_toml, "youtubedlAndroid")
+
+          latest_newpipe = fetch_latest_tag("TeamNewPipe/NewPipeExtractor")
+          latest_ytdl = fetch_latest_tag("junkfood02/youtubedl-android")
+          latest_ytdlp_upstream = fetch_latest_tag("yt-dlp/yt-dlp")
+
+          # Strip leading 'v' for youtubedl-android Maven coordinate if upstream tags with 'v'
+          cand_ytdl = latest_ytdl.lstrip("vV") if latest_ytdl else ""
+          # NewPipeExtractor JitPack tag keeps leading 'v'
+          cand_newpipe = latest_newpipe if (not latest_newpipe or latest_newpipe.startswith("v")) else f"v{latest_newpipe}"
+
+          print(f"Current NewPipeExtractor: {cur_newpipe} | Latest: {cand_newpipe or 'n/a'}")
+          print(f"Current youtubedl-android: {cur_ytdl} | Latest: {cand_ytdl or 'n/a'}")
+          print(f"Upstream yt-dlp release: {latest_ytdlp_upstream or 'n/a'}")
+
+          pending = []
+          if is_newer(cur_newpipe, cand_newpipe):
+              pending.append(("newpipeExtractor", "NewPipeExtractor", cur_newpipe, cand_newpipe))
+          if is_newer(cur_ytdl, cand_ytdl):
+              pending.append(("youtubedlAndroid", "youtubedl-android", cur_ytdl, cand_ytdl))
+
+          force = os.environ.get("FORCE_RELEASE", "false").lower() == "true"
+
+          if not pending and not force:
+              print("All bundled extractor sources are already up to date.")
+              set_output("should_release", "false")
+              sys.exit(0)
+
+          # Verify candidate updates safely: try all together first, then individually if combined fails
+          accepted = []
+          if pending:
+              trial = orig_toml
+              for key, _, _, new_v in pending:
+                  trial = replace_toml_ver(trial, key, new_v)
+              toml_path.write_text(trial, encoding="utf-8")
+              if run_gradle_verify():
+                  accepted = pending
+              else:
+                  print("::warning::Combined source update failed verification; testing each source individually.")
+                  toml_path.write_text(orig_toml, encoding="utf-8")
+                  base_toml = orig_toml
+                  for item in pending:
+                      key, label, old_v, new_v = item
+                      candidate_toml = replace_toml_ver(base_toml, key, new_v)
+                      toml_path.write_text(candidate_toml, encoding="utf-8")
+                      if run_gradle_verify():
+                          accepted.append(item)
+                          base_toml = candidate_toml
+                      else:
+                          print(f"::warning::Skipping incompatible {label} update ({old_v} -> {new_v}).")
+                          toml_path.write_text(base_toml, encoding="utf-8")
+
+          if not accepted and not force:
+              print("::warning::No compatible source updates passed verification; skipping release.")
+              toml_path.write_text(orig_toml, encoding="utf-8")
+              set_output("should_release", "false")
+              sys.exit(0)
+
+          new_tag = next_patch_tag()
+          new_ver = new_tag.lstrip("v")
+
+          # Bump fallback versionName / versionCode in app/build.gradle.kts
+          gradle_path = Path("app/build.gradle.kts")
+          gradle_text = gradle_path.read_text(encoding="utf-8")
+          vc_match = re.search(r'versionCode\s*=.*?:\s*(\d+)', gradle_text)
+          next_vc = int(vc_match.group(1)) + 1 if vc_match else 26
+          gradle_text = re.sub(r'(versionCode\s*=.*?:\s*)\d+', rf'\g<1>{next_vc}', gradle_text, count=1)
+          gradle_text = re.sub(r'(versionName\s*=.*?:\s*)"[^"]+"', rf'\g<1>"{new_ver}"', gradle_text, count=1)
+          gradle_path.write_text(gradle_text, encoding="utf-8")
+
+          bullets = []
+          for _, label, old_v, new_v in accepted:
+              bullets.append(f"Updated {label} from {old_v} to {new_v}")
+          if latest_ytdlp_upstream:
+              bullets.append(f"Checked upstream yt-dlp release ({latest_ytdlp_upstream})")
+          if not bullets:
+              bullets.append("Scheduled source refresh build for all Android ABIs")
+
+          # Prepend changelog entry to AppChangelog.kt
+          cl_path = Path("app/src/main/java/io/github/ytfloss/data/community/AppChangelog.kt")
+          cl_text = cl_path.read_text(encoding="utf-8")
+          hl_lines = "\n".join(f'                "{b.replace(chr(34), chr(39))}",' for b in bullets)
+          entry_block = (
+              '        ChangelogEntry(\n'
+              f'            version = "{new_tag}",\n'
+              '            title = "Automated Source Update",\n'
+              '            highlights = listOf(\n'
+              f'{hl_lines}\n'
+              '            ),\n'
+              '        ),\n'
+          )
+          marker = "val entries: List<ChangelogEntry> = listOf(\n"
+          if marker in cl_text:
+              cl_text = cl_text.replace(marker, marker + entry_block, 1)
+              cl_path.write_text(cl_text, encoding="utf-8")
+
+          # Commit, tag, and push directly to main (workflow_call job below builds & publishes APKs)
+          commit_msg = f"chore(sources): auto-update extractors ({new_tag})"
+          subprocess.check_call(["git", "config", "user.name", "github-actions[bot]"])
+          subprocess.check_call(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"])
+          subprocess.check_call(["git", "add", "gradle/libs.versions.toml", "app/build.gradle.kts", "app/src/main/java/io/github/ytfloss/data/community/AppChangelog.kt"])
+          subprocess.check_call(["git", "commit", "-m", commit_msg])
+          subprocess.check_call(["git", "tag", "-a", new_tag, "-m", commit_msg])
+          subprocess.check_call(["git", "push", "origin", "main", f"refs/tags/{new_tag}"])
+
+          changelog_md = "\n".join(f"- {b}" for b in bullets)
+          set_output("should_release", "true")
+          set_output("tag", new_tag)
+          set_output("changelog_body", changelog_md)
+          print(f"Prepared and pushed {new_tag} for full multi-ABI release.")
+          PY
+
+  release:
+    needs: check-and-update
+    if: needs.check-and-update.outputs.should_release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.check-and-update.outputs.tag }}
+      changelog_body: ${{ needs.check-and-update.outputs.changelog_body }}
+    secrets: inherit

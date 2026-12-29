@@ -24,6 +24,9 @@ android {
         ndk {
             abiFilters += listOf("x86", "x86_64", "armeabi-v7a", "arm64-v8a")
         }
+
+        buildConfigField("String", "NEWPIPE_VERSION", "\"${libs.versions.newpipeExtractor.get()}\"")
+        buildConfigField("String", "YOUTUBEDL_VERSION", "\"${libs.versions.youtubedlAndroid.get()}\"")
     }
 
     dependenciesInfo {

@@ -121,7 +121,7 @@ fun LibraryScreen(
                             Text("Dual Engine Ready", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Stream: ${activeEngine.shortLabel} • NewPipe v0.26.5 • yt-dlp ${ytDlpVersion ?: "bundled"}",
+                                text = "Stream: ${activeEngine.shortLabel} • NewPipe ${BuildConfig.NEWPIPE_VERSION} • yt-dlp ${ytDlpVersion ?: BuildConfig.YOUTUBEDL_VERSION}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
