@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.23)'
+        description: 'Release tag (e.g. v0.3.24)'
         required: true
-        default: 'v0.3.23'
+        default: 'v0.3.24'
   workflow_call:
     inputs:
       tag:
@@ -112,20 +112,12 @@ jobs:
               else
                 OUT="release-assets/yt-floss-${TAG}-${abi}.apk"
               fi
-              TMP_OPT="$RUNNER_TEMP/${abi}-opt.apk"
               TMP_ALIGNED="$RUNNER_TEMP/${abi}-aligned.apk"
-              "$AAPT2" optimize \
-                --collapse-resource-names \
-                --deduplicate-entry-values \
-                --resources-config-path app/resources.cfg \
-                -o "$TMP_OPT" \
-                "$SRC"
               echo "=== Checking launcher icon resources in $OUT ==="
-              ICON_DUMP="$("$AAPT2" dump resources "$TMP_OPT")"
+              ICON_DUMP="$("$AAPT2" dump resources "$SRC")"
               echo "$ICON_DUMP" | grep -A 2 "drawable/ic_launcher_foreground_art" | grep -q "type=PNG" || { echo "::error::ic_launcher_foreground_art lost PNG extension!"; exit 1; }
               echo "$ICON_DUMP" | grep -A 2 "drawable/ic_launcher_monochrome" | grep -q "type=XML" || { echo "::error::ic_launcher_monochrome lost XML extension!"; exit 1; }
-              "$ZIPALIGN" -p -f 4 "$TMP_OPT" "$TMP_ALIGNED"
-              rm -f "$TMP_OPT"
+              "$ZIPALIGN" -p -f 4 "$SRC" "$TMP_ALIGNED"
               ALIGN_FLAG=""
               if "$APKSIGNER" sign --help 2>&1 | grep -q -- "--alignment-preserved"; then
                 ALIGN_FLAG="--alignment-preserved"

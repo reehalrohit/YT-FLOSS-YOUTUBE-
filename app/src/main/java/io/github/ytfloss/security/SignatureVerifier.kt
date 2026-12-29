@@ -23,10 +23,9 @@ object SignatureVerifier {
     }
 
     private fun verifyReleaseIntegrity(context: Context): Boolean {
-        if (!AppGuard.isEnvironmentClean(context)) return false
-        val rawCerts = getSigningCertBytesList(context)
-        if (rawCerts.isEmpty()) return false
-        return rawCerts.all { AppGuard.isSignatureValid(it) }
+        if (context.packageName != EXPECTED_PACKAGE_NAME) return false
+        val actualDigests = getSigningCertBytesList(context).map(::sha256Hex)
+        return matchesExpectedFingerprint(actualDigests, EXPECTED_CERT_SHA256)
     }
 
     @Suppress("DEPRECATION")

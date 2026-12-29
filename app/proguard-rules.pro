@@ -1,11 +1,4 @@
-# --- DEX Obfuscation & Hardening ---
--repackageclasses ''
--allowaccessmodification
--overloadaggressively
--obfuscationdictionary proguard-dict.txt
--classobfuscationdictionary proguard-dict.txt
--packageobfuscationdictionary proguard-dict.txt
--renamesourcefileattribute ""
+# Standard R8 shrinking & optimization (no homoglyph dictionaries or repackaging)
 
 # Strip verbose/debug/info logging calls in release builds
 -assumenosideeffects class android.util.Log {

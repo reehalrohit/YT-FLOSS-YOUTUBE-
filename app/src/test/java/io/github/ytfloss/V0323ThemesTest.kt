@@ -59,8 +59,9 @@ class V0323ThemesTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_23 first`() {
-        assertEquals("v0.3.23", AppChangelog.entries.first().version)
-        assertTrue(AppChangelog.entries.first().highlights.any { it.contains("42") })
+    fun `AppChangelog lists v0_3_23`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.23" }
+        assertEquals("v0.3.23", entry?.version)
+        assertTrue(entry?.highlights?.any { it.contains("42") } == true)
     }
 }
