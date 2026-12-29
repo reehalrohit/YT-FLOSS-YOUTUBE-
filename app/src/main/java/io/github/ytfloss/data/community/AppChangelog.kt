@@ -13,6 +13,15 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.22",
+            title = "Bug Fixes",
+            highlights = listOf(
+                "Fixed low-contrast text on dark backgrounds in the video player (channel name, chapter chips, and comments)",
+                "Formatted ISO-8601 upload timestamps into readable dates",
+                "Fixed bottom related videos overlapping the Android 3-button navigation bar in portrait player",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.21",
             title = "App Icon Fix",
             highlights = listOf(

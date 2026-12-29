@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1280,7 +1281,9 @@ fun PlayerScreen(
 
         // Scrollable metadata, actions, chapters, comments preview, Up Next
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             if (errorMessage != null) {
@@ -1352,7 +1355,13 @@ fun PlayerScreen(
                             .weight(1f)
                             .clickable(enabled = displayChannelUrl.isNotBlank()) { onChannelClick(displayChannelUrl) },
                     ) {
-                        Text(displayChannel, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = displayChannel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         val subs = Formatters.formatCount(details?.subscriberCount ?: -1L)
                         if (subs.isNotBlank()) {
                             Text(subs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1490,12 +1499,13 @@ fun PlayerScreen(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.clickable { exoPlayer.seekTo(ch.startSeconds * 1000L) },
                             ) {
                                 Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(Formatters.formatDuration(ch.startSeconds), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(6.dp))
-                                    Text(ch.title, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text(ch.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1)
                                 }
                             }
                         }
@@ -1508,6 +1518,7 @@ fun PlayerScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -1520,6 +1531,7 @@ fun PlayerScreen(
                             Text(
                                 text = if (comments.isNotEmpty()) "Comments • ${comments.size}+" else "Comments",
                                 style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
                             Spacer(Modifier.height(6.dp))
                             val preview = comments.firstOrNull()
@@ -1527,7 +1539,13 @@ fun PlayerScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     ChannelAvatar(url = preview.authorAvatarUrl, name = preview.author, size = 24.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(preview.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = preview.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             } else {
                                 Text("Tap to load comments via NewPipeExtractor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

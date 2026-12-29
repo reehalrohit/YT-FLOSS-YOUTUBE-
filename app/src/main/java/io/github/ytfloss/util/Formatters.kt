@@ -115,12 +115,23 @@ object Formatters {
 
     fun formatUploadDate(raw: String): String {
         val trimmed = raw.trim()
+        val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
         if (trimmed.length == 8 && trimmed.all { it.isDigit() }) {
             val year = trimmed.substring(0, 4).toIntOrNull() ?: return trimmed
             val month = trimmed.substring(4, 6).toIntOrNull() ?: return trimmed
             val day = trimmed.substring(6, 8).toIntOrNull() ?: return trimmed
-            val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
             if (month in 1..12 && day in 1..31 && year in 1990..2100) {
+                return "${months[month - 1]} $day, $year"
+            }
+        }
+        val isoMatch = Regex("^(\\d{4})-(\\d{2})-(\\d{2})(?:[T\\s].*)?$").matchEntire(trimmed)
+        if (isoMatch != null) {
+            val year = isoMatch.groupValues[1].toIntOrNull()
+            val month = isoMatch.groupValues[2].toIntOrNull()
+            val day = isoMatch.groupValues[3].toIntOrNull()
+            if (year != null && month != null && day != null &&
+                year in 1990..2100 && month in 1..12 && day in 1..31
+            ) {
                 return "${months[month - 1]} $day, $year"
             }
         }

@@ -2,11 +2,13 @@ package io.github.ytfloss.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -130,6 +132,18 @@ fun colorSchemeFor(option: ThemeOption): ColorScheme = when (option) {
         outline = Color(0xFF3A301B),
     )
 
+    ThemeOption.OLED_ROSE -> darkPalette(
+        background = Color(0xFF000000),
+        surface = Color(0xFF0E080B),
+        surfaceVariant = Color(0xFF1C1116),
+        surfaceHigh = Color(0xFF2E1B24),
+        primary = Color(0xFFF48FB1),
+        onPrimary = Color(0xFF260915),
+        outline = Color(0xFF422734),
+        onBackground = Color(0xFFFCEFF4),
+        onSurfaceVariant = Color(0xFFC2A3B0),
+    )
+
     ThemeOption.MIDNIGHT -> darkPalette(
         background = Color(0xFF0F1115),
         surface = Color(0xFF15181F),
@@ -188,6 +202,42 @@ fun colorSchemeFor(option: ThemeOption): ColorScheme = when (option) {
         primary = Color(0xFFB388FF),
         onPrimary = Color(0xFF160830),
         outline = Color(0xFF3B2A5C),
+    )
+
+    ThemeOption.VELVET_PLUM -> darkPalette(
+        background = Color(0xFF120A14),
+        surface = Color(0xFF1A0F1E),
+        surfaceVariant = Color(0xFF27172D),
+        surfaceHigh = Color(0xFF382240),
+        primary = Color(0xFFE091E8),
+        onPrimary = Color(0xFF240829),
+        outline = Color(0xFF4A2E54),
+        onBackground = Color(0xFFF6ECF8),
+        onSurfaceVariant = Color(0xFFBBA1C2),
+    )
+
+    ThemeOption.BERRY_DARK -> darkPalette(
+        background = Color(0xFF13080E),
+        surface = Color(0xFF1C0D16),
+        surfaceVariant = Color(0xFF2A1421),
+        surfaceHigh = Color(0xFF3D1E30),
+        primary = Color(0xFFF06292),
+        onPrimary = Color(0xFF2B0714),
+        outline = Color(0xFF522940),
+        onBackground = Color(0xFFFCEBF2),
+        onSurfaceVariant = Color(0xFFC49CAE),
+    )
+
+    ThemeOption.MAUVE_NIGHT -> darkPalette(
+        background = Color(0xFF171217),
+        surface = Color(0xFF1F1920),
+        surfaceVariant = Color(0xFF2B222C),
+        surfaceHigh = Color(0xFF3A2E3C),
+        primary = Color(0xFFD9A7C7),
+        onPrimary = Color(0xFF231320),
+        outline = Color(0xFF4D3E50),
+        onBackground = Color(0xFFF5EEF4),
+        onSurfaceVariant = Color(0xFFB8A3B5),
     )
 
     ThemeOption.DRACULA -> darkPalette(
@@ -319,6 +369,54 @@ fun colorSchemeFor(option: ThemeOption): ColorScheme = when (option) {
         onBackground = Color(0xFF2B111C),
         onSurfaceVariant = Color(0xFF7B4A5D),
     )
+
+    ThemeOption.LAVENDER_LIGHT -> lightPalette(
+        background = Color(0xFFF8F4FF),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFEDE4FF),
+        surfaceHigh = Color(0xFFE0D2FA),
+        primary = Color(0xFF7E57C2),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFFCBB8EE),
+        onBackground = Color(0xFF231738),
+        onSurfaceVariant = Color(0xFF645082),
+    )
+
+    ThemeOption.PEACH_LIGHT -> lightPalette(
+        background = Color(0xFFFFF6F0),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFFFE7D9),
+        surfaceHigh = Color(0xFFFAD4BE),
+        primary = Color(0xFFD85C43),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFFEDC2A8),
+        onBackground = Color(0xFF2E1811),
+        onSurfaceVariant = Color(0xFF7A5344),
+    )
+
+    ThemeOption.ROSE_GOLD_LIGHT -> lightPalette(
+        background = Color(0xFFFDF5F3),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFF5E3DF),
+        surfaceHigh = Color(0xFFECD0CA),
+        primary = Color(0xFFB76E79),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFFDFB9B3),
+        onBackground = Color(0xFF2D191B),
+        onSurfaceVariant = Color(0xFF785458),
+    )
+
+    ThemeOption.MINT_BLOSSOM_LIGHT -> lightPalette(
+        background = Color(0xFFF3FAF6),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFE0F1E8),
+        surfaceHigh = Color(0xFFCCE7D9),
+        primary = Color(0xFF2F8068),
+        onPrimary = Color(0xFFFFFFFF),
+        outline = Color(0xFFAAD3BF),
+        onBackground = Color(0xFF10261F),
+        onSurfaceVariant = Color(0xFF47695E),
+    )
 }
 
 private val YtFlossTypography = Typography(
@@ -398,6 +496,10 @@ fun YtFlossTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = YtFlossTypography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides colorScheme.onBackground,
+            content = content,
+        )
+    }
 }

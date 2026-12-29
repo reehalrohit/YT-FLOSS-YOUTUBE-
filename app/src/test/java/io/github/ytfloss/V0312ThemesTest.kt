@@ -12,9 +12,9 @@ import org.junit.Test
 class V0312ThemesTest {
 
     @Test
-    fun `ThemeOption has 21 curated themes with unique ids and labels`() {
+    fun `ThemeOption has 29 curated themes with unique ids and labels`() {
         val entries = ThemeOption.entries
-        assertEquals(21, entries.size)
+        assertEquals(29, entries.size)
         assertEquals(entries.size, entries.map { it.id }.toSet().size)
         assertEquals(entries.size, entries.map { it.label }.toSet().size)
         for (option in entries) {
@@ -28,13 +28,18 @@ class V0312ThemesTest {
     fun `ThemeOption dark and light counts match expected split`() {
         val darkCount = ThemeOption.entries.count { !it.isLight }
         val lightCount = ThemeOption.entries.count { it.isLight }
-        assertEquals(17, darkCount)
-        assertEquals(4, lightCount)
+        assertEquals(21, darkCount)
+        assertEquals(8, lightCount)
         assertTrue(ThemeOption.LIGHT.isLight)
         assertTrue(ThemeOption.SEPIA_PAPER.isLight)
         assertTrue(ThemeOption.SKY_LIGHT.isLight)
         assertTrue(ThemeOption.SAKURA_LIGHT.isLight)
+        assertTrue(ThemeOption.LAVENDER_LIGHT.isLight)
+        assertTrue(ThemeOption.PEACH_LIGHT.isLight)
+        assertTrue(ThemeOption.ROSE_GOLD_LIGHT.isLight)
+        assertTrue(ThemeOption.MINT_BLOSSOM_LIGHT.isLight)
         assertFalse(ThemeOption.OLED_BLACK.isLight)
+        assertFalse(ThemeOption.OLED_ROSE.isLight)
     }
 
     @Test
@@ -45,7 +50,7 @@ class V0312ThemesTest {
             assertNotEquals("Background equals onBackground for $option", scheme.background, scheme.onBackground)
             Triple(option.id, scheme.background.value, scheme.primary.value)
         }
-        assertEquals(21, backgroundsByPrimary.map { it.second to it.third }.toSet().size)
+        assertEquals(29, backgroundsByPrimary.map { it.second to it.third }.toSet().size)
     }
 
     @Test
