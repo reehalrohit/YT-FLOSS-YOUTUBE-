@@ -90,6 +90,8 @@ import io.github.ytfloss.ui.screens.SearchScreen
 import io.github.ytfloss.ui.screens.SettingsScreen
 import io.github.ytfloss.ui.screens.ShortsScreen
 import io.github.ytfloss.ui.screens.SubscriptionsScreen
+import io.github.ytfloss.ui.screens.TasteProfileScreen
+import io.github.ytfloss.ui.screens.WhyThisVideoSheet
 import io.github.ytfloss.ui.theme.YtFlossTheme
 import io.github.ytfloss.ui.viewmodel.MainViewModel
 import java.io.File
@@ -108,6 +110,7 @@ private sealed interface SubRoute {
     data object Account : SubRoute
     data object CrashReports : SubRoute
     data object About : SubRoute
+    data object TasteProfile : SubRoute
     data object History : SubRoute
     data object WatchLater : SubRoute
     data object LikedVideos : SubRoute
@@ -395,6 +398,10 @@ private fun YtFlossAppRoot(
     val downloadSheetVideo by viewModel.downloadSheetVideo.collectAsState()
     val deArrowOverrides by viewModel.deArrowOverrides.collectAsState()
     val tasteProfile by viewModel.tasteProfile.collectAsState()
+    val localTasteProfile by viewModel.localTasteProfile.collectAsState()
+    val recommendationReasons by viewModel.recommendationReasons.collectAsState()
+    val discoveryQueries by viewModel.discoveryQueries.collectAsState()
+    var whyThisVideo by remember { mutableStateOf<io.github.ytfloss.data.model.VideoItem?>(null) }
     val ytDlpVersion by viewModel.ytDlpVersion.collectAsState()
     val ytDlpUpdateStatus by viewModel.ytDlpUpdateStatus.collectAsState()
     val isUpdatingYtDlp by viewModel.isUpdatingYtDlp.collectAsState()
@@ -518,6 +525,24 @@ private fun YtFlossAppRoot(
                     context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
                     Toast.makeText(context, "Full backup saved", Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+    }
+
+    val importTasteProfileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let(viewModel::importTasteProfileJson)
+        }
+    }
+
+    val exportTasteProfileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val payload = viewModel.exportTasteProfileJson()
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                Toast.makeText(context, "Taste profile exported", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -857,6 +882,29 @@ private fun YtFlossAppRoot(
                         onTabSelected = viewModel::selectChannelTab,
                     )
 
+                    SubRoute.TasteProfile -> TasteProfileScreen(
+                        profile = localTasteProfile,
+                        discoveryQueries = discoveryQueries,
+                        onBack = { subRoute = SubRoute.None },
+                        onTogglePaused = viewModel::toggleTasteLearningPaused,
+                        onUpdateSources = viewModel::updateTasteSourceConfig,
+                        onToggleMutedTopic = viewModel::toggleMutedTopic,
+                        onToggleMutedChannel = viewModel::toggleMutedChannel,
+                        onRunDiscoveryQuery = { q ->
+                            subRoute = SubRoute.Search
+                            viewModel.performSearch(q)
+                        },
+                        onClearDismissed = viewModel::clearDismissedVideos,
+                        onRefreshForYou = {
+                            subRoute = SubRoute.None
+                            activeTab = BottomTab.HOME
+                            viewModel.loadHomeFeed("For You")
+                        },
+                        onExportJson = { exportTasteProfileLauncher.launch("yt-floss-taste-profile.json") },
+                        onImportJson = { importTasteProfileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onResetProfile = viewModel::resetTasteProfile,
+                    )
+
                     SubRoute.None -> when (activeTab) {
                         BottomTab.HOME -> HomeScreen(
                             videos = filteredHomeVideos,
@@ -875,6 +923,9 @@ private fun YtFlossAppRoot(
                                 viewModel.toggleSaved(it, MediaRepository.BUCKET_WATCH_LATER, "Saved to Watch Later", "Removed from Watch Later")
                             },
                             onDownloadClick = openDownloadWithPermission,
+                            onWhyThisClick = { whyThisVideo = it },
+                            onNotInterestedClick = viewModel::markNotInterested,
+                            onOpenTasteProfile = { subRoute = SubRoute.TasteProfile },
                             onDismissContinueWatching = viewModel::removeFromContinueWatching,
                             onHistoryClick = { subRoute = SubRoute.History },
                             onSearchClick = { subRoute = SubRoute.Search },
@@ -965,6 +1016,7 @@ private fun YtFlossAppRoot(
                                 viewModel.refreshCrashReports()
                                 subRoute = SubRoute.About
                             },
+                            onTasteProfileClick = { subRoute = SubRoute.TasteProfile },
                         )
                     }
                 }
@@ -1056,6 +1108,16 @@ private fun YtFlossAppRoot(
             ChangelogDialog(
                 onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
                 onDismiss = { showChangelogDialog = false },
+            )
+        }
+
+        whyThisVideo?.let { targetVideo ->
+            WhyThisVideoSheet(
+                video = targetVideo,
+                reason = recommendationReasons[targetVideo.id],
+                onNotInterested = { viewModel.markNotInterested(targetVideo) },
+                onOpenProfile = { subRoute = SubRoute.TasteProfile },
+                onDismiss = { whyThisVideo = null },
             )
         }
 

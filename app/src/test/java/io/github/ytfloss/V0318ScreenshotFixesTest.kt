@@ -19,9 +19,10 @@ class V0318ScreenshotFixesTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_18 first with screenshot fix highlights`() {
-        assertEquals("v0.3.18", AppChangelog.entries.first().version)
-        val text = AppChangelog.entries.first().highlights.joinToString(" ")
+    fun `AppChangelog lists v0_3_18 with screenshot fix highlights`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.18" }
+        assertEquals("v0.3.18", entry?.version)
+        val text = entry?.highlights?.joinToString(" ").orEmpty()
         assertTrue(text.contains("yt-dlp"))
         assertTrue(text.contains("navigation bar"))
         assertTrue(text.contains("MergingMediaSource"))

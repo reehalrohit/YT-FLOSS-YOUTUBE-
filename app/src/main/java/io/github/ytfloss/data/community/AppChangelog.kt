@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.20",
+            title = "On-Device Taste Profile & Multi-Source Feed",
+            highlights = listOf(
+                "Upgraded local recommendation engine with attention-aware learning (rewards deep watches, softens accidental skips), recency decay, and rare-word fixation protection",
+                "Added weekday/weekend and time-of-day (Morning / Afternoon / Evening / Night) taste pattern buckets",
+                "Multi-source \"For You\" feed blending subscribed creators, rotating topic discovery searches, regional trending, and fresh exploration with topic diversity interleaving",
+                "New Taste Profile & Sources dashboard (tap Your Taste Profile in Library or Tune on For You) with Pause Learning (Deep Flow), source toggles, diversity slider, mute chips, export/import JSON, and reset",
+                "Added \"Why this?\" score breakdown sheet and \"Not interested\" action inside video card menus",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.19",
             title = "Bug Fixes",
             highlights = listOf(

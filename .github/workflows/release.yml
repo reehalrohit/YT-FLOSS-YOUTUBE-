@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.19)'
+        description: 'Release tag (e.g. v0.3.20)'
         required: true
-        default: 'v0.3.19'
+        default: 'v0.3.20'
 
 permissions:
   contents: write
@@ -183,6 +183,9 @@ jobs:
           body: |
             ### Changelog
             - Bug fixes
+            - Flow-inspired on-device Taste Profile & Sources dashboard (time/day patterns, pause learning, export/import, mute topics/channels)
+            - Multi-source "For You" feed blending subscriptions, rotating topic discovery searches, trending & fresh exploration with diversity ranking
+            - "Why this?" recommendation breakdown sheet and "Not interested" action on video cards
 
             ### Which APK should I download?
             - **Most phones (64-bit, recommended):** `yt-floss-${{ steps.version.outputs.tag }}-arm64-v8a.apk`

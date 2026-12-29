@@ -24,7 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.NotInterested
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -209,6 +211,8 @@ fun VideoFeedCard(
     onChannelClick: (() -> Unit)? = null,
     onWatchLaterClick: (() -> Unit)? = null,
     onDownloadClick: (() -> Unit)? = null,
+    onWhyThisClick: (() -> Unit)? = null,
+    onNotInterestedClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -328,6 +332,26 @@ fun VideoFeedCard(
                             onClick = {
                                 menuExpanded = false
                                 onDownloadClick()
+                            },
+                        )
+                    }
+                    if (onWhyThisClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Why this?") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onWhyThisClick()
+                            },
+                        )
+                    }
+                    if (onNotInterestedClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Not interested") },
+                            leadingIcon = { Icon(Icons.Outlined.NotInterested, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onNotInterestedClick()
                             },
                         )
                     }

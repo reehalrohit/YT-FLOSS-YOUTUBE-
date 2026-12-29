@@ -72,6 +72,9 @@ fun HomeScreen(
     onChannelClick: (String) -> Unit,
     onWatchLaterClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
+    onWhyThisClick: ((VideoItem) -> Unit)? = null,
+    onNotInterestedClick: ((VideoItem) -> Unit)? = null,
+    onOpenTasteProfile: (() -> Unit)? = null,
     onDismissContinueWatching: (String) -> Unit,
     onHistoryClick: () -> Unit,
     onSearchClick: () -> Unit,
@@ -133,6 +136,36 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
                     ) {
+                        if (selectedCategory == "For You" && onOpenTasteProfile != null) {
+                            item(key = "for_you_profile_bar") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                        .clickable(onClick = onOpenTasteProfile),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Personalized from your on-device Taste Profile",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "Tune",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         val firstRaw = uniqueVideos.firstOrNull()
                         if (firstRaw != null) {
                             val ov = deArrowOverrides[firstRaw.id]
@@ -155,6 +188,8 @@ fun HomeScreen(
                                         } else null,
                                         onWatchLaterClick = { onWatchLaterClick(firstVideo) },
                                         onDownloadClick = { onDownloadClick(firstVideo) },
+                                        onWhyThisClick = onWhyThisClick?.let { cb -> ({ cb(firstVideo) }) },
+                                        onNotInterestedClick = onNotInterestedClick?.let { cb -> ({ cb(firstVideo) }) },
                                     )
                                 }
                             }
@@ -239,6 +274,8 @@ fun HomeScreen(
                                     } else null,
                                     onWatchLaterClick = { onWatchLaterClick(video) },
                                     onDownloadClick = { onDownloadClick(video) },
+                                    onWhyThisClick = onWhyThisClick?.let { cb -> ({ cb(video) }) },
+                                    onNotInterestedClick = onNotInterestedClick?.let { cb -> ({ cb(video) }) },
                                 )
                             }
                         }

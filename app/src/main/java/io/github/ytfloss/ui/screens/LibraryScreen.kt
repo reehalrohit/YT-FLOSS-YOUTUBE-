@@ -77,6 +77,7 @@ fun LibraryScreen(
     onSyncAccountClick: () -> Unit = {},
     onCrashReportsClick: () -> Unit = {},
     onAboutClick: () -> Unit = {},
+    onTasteProfileClick: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         FlowBrandTopBar(
@@ -130,26 +131,40 @@ fun LibraryScreen(
                 }
             }
 
-            if (tasteProfile.totalSignals > 0) {
-                item(key = "your_taste_card") {
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
+            item(key = "your_taste_card") {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onTasteProfileClick),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Your Taste (100% On-Device)", style = MaterialTheme.typography.titleSmall)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Your Taste Profile (100% On-Device)", style = MaterialTheme.typography.titleSmall)
                             Spacer(Modifier.height(4.dp))
-                            val channels = tasteProfile.topChannels.take(3).joinToString(", ") { it.first }
-                            val topics = tasteProfile.topTopics.take(5).joinToString(" • ") { it.first }
-                            if (channels.isNotBlank()) {
-                                Text("Top channels: $channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (topics.isNotBlank()) {
-                                Text("Topics: $topics", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (tasteProfile.totalSignals > 0) {
+                                val channels = tasteProfile.topChannels.take(3).joinToString(", ") { it.first }
+                                val topics = tasteProfile.topTopics.take(5).joinToString(" • ") { it.first }
+                                if (channels.isNotBlank()) {
+                                    Text("Top channels: $channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (topics.isNotBlank()) {
+                                    Text("Topics: $topics", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                Text(
+                                    "Inspect weights, tune For You sources, pause learning, export/import",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = "Open Taste Profile", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

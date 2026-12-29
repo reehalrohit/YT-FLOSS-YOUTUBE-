@@ -33,11 +33,17 @@ import io.github.ytfloss.data.community.DeArrowOverride
 import io.github.ytfloss.data.community.HomeFeedCache
 import io.github.ytfloss.data.community.LocalMusicScanner
 import io.github.ytfloss.data.community.LocalRecommendationEngine
+import io.github.ytfloss.data.community.LocalTasteProfile
 import io.github.ytfloss.data.community.LyricsResult
 import io.github.ytfloss.data.community.NewPipeSubscriptionCodec
+import io.github.ytfloss.data.community.RecommendationReason
+import io.github.ytfloss.data.community.RecommendationSource
 import io.github.ytfloss.data.community.ReleaseInfo
+import io.github.ytfloss.data.community.SourcedCandidate
 import io.github.ytfloss.data.community.SponsorSegment
+import io.github.ytfloss.data.community.TasteProfileStore
 import io.github.ytfloss.data.community.TasteProfileSummary
+import io.github.ytfloss.data.community.TasteSourceConfig
 import io.github.ytfloss.data.db.PlaylistEntity
 import io.github.ytfloss.data.db.SubscriptionEntity
 import io.github.ytfloss.data.extractor.MediaRepository
@@ -260,6 +266,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             SharingStarted.WhileSubscribed(5000),
             TasteProfileSummary(emptyList(), emptyList(), 0),
         )
+
+    private val _localTasteProfile = MutableStateFlow(LocalTasteProfile())
+    val localTasteProfile: StateFlow<LocalTasteProfile> = _localTasteProfile.asStateFlow()
+
+    private val _recommendationReasons = MutableStateFlow<Map<String, RecommendationReason>>(emptyMap())
+    val recommendationReasons: StateFlow<Map<String, RecommendationReason>> = _recommendationReasons.asStateFlow()
+
+    private val _discoveryQueries = MutableStateFlow<List<String>>(emptyList())
+    val discoveryQueries: StateFlow<List<String>> = _discoveryQueries.asStateFlow()
+
+    private var discoveryRotationSeed = 0
 
     private val _homeState = MutableStateFlow(FeedState())
     val homeState: StateFlow<FeedState> = _homeState.asStateFlow()
@@ -790,6 +807,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Load Flow-inspired on-device Taste Profile & compute initial discovery queries
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = TasteProfileStore.load(app)
+            _localTasteProfile.value = loaded
+            _discoveryQueries.value = loaded.lastDiscoveryQueries.ifEmpty {
+                LocalRecommendationEngine.generateDiscoveryQueries(loaded, history.value, likedVideos.value)
+            }
+        }
+
         // Stale-while-revalidate Home feed cache for instant cold starts
         viewModelScope.launch(Dispatchers.IO) {
             val cached = HomeFeedCache.load(app)
@@ -852,10 +878,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadHomeFeed(category: String = _homeState.value.selectedCategory) {
         viewModelScope.launch {
             _homeState.update { it.copy(selectedCategory = category, isLoading = true, errorMessage = null) }
+            val profile = _localTasteProfile.value
             val useAccountRecs = accountState.value.isSignedIn &&
                 accountState.value.hasAuthCookies &&
                 settings.value.accountSyncEnabled &&
                 (category == "All" || category == "For You")
+
+            if (category == "For You") {
+                val seed = discoveryRotationSeed++
+                val queries = if (profile.sources.useDiscoverySearches) {
+                    LocalRecommendationEngine.generateDiscoveryQueries(
+                        profile = profile,
+                        history = history.value,
+                        likedVideos = likedVideos.value,
+                        rotationSeed = seed,
+                        maxQueries = 3,
+                    )
+                } else emptyList()
+                _discoveryQueries.value = queries
+
+                val explorationTopics = listOf("Science", "Documentaries", "Tech", "Music", "Podcasts", "Linux", "History")
+                val exploreTopic = explorationTopics[seed % explorationTopics.size]
+
+                val sourcedPool = coroutineScope {
+                    val accountJob = if (useAccountRecs) {
+                        async {
+                            innerTubeClient.fetchHomeRecommendations(settings.value.contentCountry)
+                                .getOrNull()
+                                .orEmpty()
+                                .map { SourcedCandidate(it, RecommendationSource.ACCOUNT_RECS) }
+                        }
+                    } else null
+
+                    val trendingJob = if (profile.sources.useTrending) {
+                        async {
+                            repo.getHomeFeed("All")
+                                .getOrNull()
+                                .orEmpty()
+                                .map { SourcedCandidate(it, RecommendationSource.TRENDING) }
+                        }
+                    } else null
+
+                    val subsJob = if (profile.sources.useSubscriptions && subscriptions.value.isNotEmpty()) {
+                        async {
+                            coroutineScope {
+                                subscriptions.value.take(6).map { sub ->
+                                    async {
+                                        repo.getChannel(sub.channelUrl)
+                                            .getOrNull()?.videos?.take(4)
+                                            .orEmpty()
+                                            .map { SourcedCandidate(it, RecommendationSource.SUBSCRIPTIONS, sub.name) }
+                                    }
+                                }.awaitAll().flatten()
+                            }
+                        }
+                    } else null
+
+                    val discoveryJobs = queries.map { q ->
+                        async {
+                            repo.search(q)
+                                .getOrNull()
+                                .orEmpty()
+                                .take(8)
+                                .map { SourcedCandidate(it, RecommendationSource.DISCOVERY_SEARCH, q) }
+                        }
+                    }
+
+                    val exploreJob = if (profile.sources.useExploration) {
+                        async {
+                            repo.search(exploreTopic)
+                                .getOrNull()
+                                .orEmpty()
+                                .take(6)
+                                .map { SourcedCandidate(it, RecommendationSource.EXPLORATION, exploreTopic) }
+                        }
+                    } else null
+
+                    buildList {
+                        accountJob?.await()?.let(::addAll)
+                        subsJob?.await()?.let(::addAll)
+                        discoveryJobs.awaitAll().flatten().let(::addAll)
+                        trendingJob?.await()?.let(::addAll)
+                        exploreJob?.await()?.let(::addAll)
+                    }
+                }
+
+                if (sourcedPool.isNotEmpty()) {
+                    val (ranked, traces) = withContext(Dispatchers.Default) {
+                        LocalRecommendationEngine.rankSourcedCandidates(
+                            candidates = sourcedPool,
+                            history = history.value,
+                            likedVideos = likedVideos.value,
+                            subscriptions = subscriptions.value,
+                            profile = profile,
+                        )
+                    }
+                    _recommendationReasons.value = traces
+                    if (queries.isNotEmpty() && !profile.paused) {
+                        updateTasteProfile { it.copy(lastDiscoveryQueries = queries) }
+                    }
+                    _homeState.update { it.copy(items = ranked, isLoading = false, errorMessage = null) }
+                    enrichDeArrowForFeed(ranked.take(12))
+                    return@launch
+                } else {
+                    _homeState.update { it.copy(isLoading = false, errorMessage = "No sources available — check connection or enable a source in Taste Profile") }
+                    return@launch
+                }
+            }
 
             if (useAccountRecs) {
                 val recs = innerTubeClient.fetchHomeRecommendations(settings.value.contentCountry).getOrNull()
@@ -867,29 +996,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val queryCat = if (category == "For You") "All" else category
-            val result = repo.getHomeFeed(queryCat)
+            val result = repo.getHomeFeed(category)
             result.onSuccess { rawList ->
                 if (category == "All" && rawList.isNotEmpty()) {
                     viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, rawList) }
                 }
-                val list = if (category == "For You") {
-                    withContext(Dispatchers.Default) {
-                        LocalRecommendationEngine.rankVideos(
-                            candidates = rawList,
-                            history = history.value,
-                            likedVideos = likedVideos.value,
-                            subscriptions = subscriptions.value,
-                        )
-                    }
-                } else {
-                    rawList
-                }
-                _homeState.update { it.copy(items = list, isLoading = false) }
-                enrichDeArrowForFeed(list.take(12))
+                _homeState.update { it.copy(items = rawList, isLoading = false) }
+                enrichDeArrowForFeed(rawList.take(12))
             }.onFailure { err ->
                 _homeState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Network error") }
             }
+        }
+    }
+
+    // --- Flow-inspired On-Device Taste Profile Management ---
+
+    private fun updateTasteProfile(transform: (LocalTasteProfile) -> LocalTasteProfile) {
+        val next = transform(_localTasteProfile.value)
+        _localTasteProfile.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            TasteProfileStore.save(app, next)
+        }
+    }
+
+    fun toggleTasteLearningPaused() {
+        updateTasteProfile { it.copy(paused = !it.paused) }
+        _toastMessage.value = if (_localTasteProfile.value.paused) {
+            "Profile learning paused (Deep Flow)"
+        } else {
+            "Profile learning resumed"
+        }
+    }
+
+    fun updateTasteSourceConfig(transform: (TasteSourceConfig) -> TasteSourceConfig) {
+        updateTasteProfile { it.copy(sources = transform(it.sources)) }
+    }
+
+    fun toggleMutedTopic(topic: String) {
+        updateTasteProfile { TasteProfileStore.toggleMutedTopic(it, topic) }
+    }
+
+    fun toggleMutedChannel(channelName: String) {
+        updateTasteProfile { TasteProfileStore.toggleMutedChannel(it, channelName) }
+    }
+
+    fun clearDismissedVideos() {
+        updateTasteProfile { TasteProfileStore.clearDismissed(it) }
+        _toastMessage.value = "Cleared hidden videos"
+    }
+
+    fun markNotInterested(video: VideoItem) {
+        updateTasteProfile { TasteProfileStore.recordNotInterested(it, video) }
+        _homeState.update { st -> st.copy(items = st.items.filterNot { it.id == video.id }) }
+        _toastMessage.value = "Hidden from For You"
+    }
+
+    fun exportTasteProfileJson(): String = TasteProfileStore.exportJson(_localTasteProfile.value)
+
+    fun importTasteProfileJson(raw: String) {
+        TasteProfileStore.importJson(raw).onSuccess { imported ->
+            _localTasteProfile.value = imported
+            _discoveryQueries.value = imported.lastDiscoveryQueries.ifEmpty {
+                LocalRecommendationEngine.generateDiscoveryQueries(imported, history.value, likedVideos.value)
+            }
+            viewModelScope.launch(Dispatchers.IO) { TasteProfileStore.save(app, imported) }
+            _toastMessage.value = "Imported taste profile (${imported.topics.size} topics)"
+        }.onFailure { err ->
+            _toastMessage.value = "Import failed: ${err.message ?: "Invalid JSON"}"
+        }
+    }
+
+    fun resetTasteProfile() {
+        viewModelScope.launch {
+            val fresh = TasteProfileStore.reset(app)
+            _localTasteProfile.value = fresh
+            _recommendationReasons.value = emptyMap()
+            _discoveryQueries.value = emptyList()
+            _toastMessage.value = "Taste profile reset"
         }
     }
 
@@ -1018,6 +1201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!settings.value.pauseSearchHistory) {
                 repo.recordSearchQuery(trimmed)
+                updateTasteProfile { TasteProfileStore.recordSearch(it, trimmed) }
             }
             _searchState.update {
                 it.copy(
@@ -1207,6 +1391,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val savedPosMs = if (!video.isLive && settings.value.autoResumeEnabled) repo.getSavedPositionMs(video.id) else 0L
             if (!settings.value.pauseWatchHistory) {
                 repo.recordWatch(video)
+                updateTasteProfile { TasteProfileStore.recordWatch(it, video, watchRatio = 0.65f) }
             }
             val engineToUse = overrideEngine ?: settings.value.streamEngine
             val res = repo.resolveStream(video.url, engineToUse, bypassCache = bypassCache)
@@ -1742,6 +1927,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSaved(video: VideoItem, bucket: String, addedMessage: String, removedMessage: String) {
         viewModelScope.launch {
             val added = repo.toggleSaved(video, bucket)
+            if (added) {
+                val isLike = bucket == MediaRepository.BUCKET_LIKED_VIDEO || bucket == MediaRepository.BUCKET_LIKED_MUSIC
+                updateTasteProfile { TasteProfileStore.recordLikeOrSave(it, video, isLike = isLike) }
+            }
             _toastMessage.value = if (added) addedMessage else removedMessage
         }
     }
