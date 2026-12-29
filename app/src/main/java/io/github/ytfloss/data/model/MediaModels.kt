@@ -24,34 +24,56 @@ enum class DownloadStatus {
     CANCELLED,
 }
 
+enum class ThemeCategory(val label: String) {
+    AMOLED("AMOLED"),
+    DARK("Dark"),
+    LIGHT("Light"),
+}
+
 enum class ThemeOption(
     val id: String,
     val label: String,
     val description: String,
     val isLight: Boolean = false,
+    val category: ThemeCategory = if (isLight) ThemeCategory.LIGHT else ThemeCategory.DARK,
 ) {
-    OLED_BLACK("oled_black", "OLED Black", "Pure black AMOLED surface like Flow"),
-    OLED_CRIMSON("oled_crimson", "OLED Red", "True black AMOLED with YouTube red accent"),
-    OLED_CYAN("oled_cyan", "OLED Cyan", "True black AMOLED with electric cyan accent"),
-    OLED_GOLD("oled_gold", "OLED Gold", "True black AMOLED with rich gold accent"),
-    OLED_ROSE("oled_rose", "OLED Rose", "True black AMOLED with rose quartz accent"),
+    // AMOLED (True Black) — 7 themes
+    OLED_BLACK("oled_black", "OLED Black", "Pure black AMOLED surface like Flow", category = ThemeCategory.AMOLED),
+    OLED_CRIMSON("oled_crimson", "OLED Red", "True black AMOLED with YouTube red accent", category = ThemeCategory.AMOLED),
+    OLED_CYAN("oled_cyan", "OLED Cyan", "True black AMOLED with electric cyan accent", category = ThemeCategory.AMOLED),
+    OLED_GOLD("oled_gold", "OLED Gold", "True black AMOLED with rich gold accent", category = ThemeCategory.AMOLED),
+    OLED_EMERALD("oled_emerald", "OLED Emerald", "True black AMOLED with vivid emerald accent", category = ThemeCategory.AMOLED),
+    OLED_VIOLET("oled_violet", "OLED Violet", "True black AMOLED with luminous violet accent", category = ThemeCategory.AMOLED),
+    OLED_ROSE("oled_rose", "OLED Rose", "True black AMOLED with rose quartz accent", category = ThemeCategory.AMOLED),
+
+    // Dark — 23 themes
+    YOUTUBE_DARK("youtube_dark", "YouTube Dark", "Classic dark neutral canvas with crisp red accent"),
     MIDNIGHT("midnight", "Dark Slate", "Soft charcoal surface with crisp contrast"),
     OCEAN_BLUE("ocean_blue", "Ocean Blue", "Deep navy canvas with cyan accents"),
-    CRIMSON("crimson", "Crimson", "Obsidian black with warm red highlights"),
+    CRIMSON("crimson", "Crimson", "Obsidian dark with warm crimson highlights"),
     FOREST("forest", "Forest", "Deep pine dark theme with emerald accent"),
     SUNSET("sunset", "Sunset", "Dark espresso surface with amber accent"),
     AMETHYST("amethyst", "Amethyst", "Deep plum-black canvas with violet accent"),
     VELVET_PLUM("velvet_plum", "Velvet Plum", "Deep aubergine canvas with orchid accent"),
     BERRY_DARK("berry_dark", "Berry Noir", "Rich mulberry dark theme with raspberry accent"),
     MAUVE_NIGHT("mauve_night", "Mauve Dusk", "Smoky mauve dark canvas with dusty rose"),
-    DRACULA("dracula", "Dracula", "Classic dark purple-gray with pink accent"),
-    CATPPUCCIN_MOCHA("catppuccin_mocha", "Catppuccin", "Cozy Mocha dark palette with mauve accent"),
+    DRACULA("dracula", "Dracula", "Classic dark purple-gray with pink & cyan accents"),
+    CATPPUCCIN_MOCHA("catppuccin_mocha", "Catppuccin", "Cozy Mocha dark palette with mauve & teal"),
     NORD("nord", "Nord", "Arctic blue-gray palette with frost cyan"),
-    GRUVBOX("gruvbox", "Gruvbox", "Retro warm dark theme with orange accent"),
-    TOKYO_NIGHT("tokyo_night", "Tokyo Night", "Midnight indigo canvas with neon blue"),
+    GRUVBOX("gruvbox", "Gruvbox", "Retro warm dark theme with orange & yellow"),
+    TOKYO_NIGHT("tokyo_night", "Tokyo Night", "Midnight indigo canvas with neon blue & violet"),
     ROSE_PINE("rose_pine", "Rosé Pine", "Muted twilight dark theme with soft rose"),
+    ONE_DARK("one_dark", "One Dark", "Balanced slate dark palette with sky blue & coral"),
+    SOLARIZED_DARK("solarized_dark", "Solarized Dark", "Deep ocean teal canvas with warm amber highlights"),
+    EVERFOREST_DARK("everforest_dark", "Everforest", "Warm muted woodland dark with sage green"),
+    KANAGAWA("kanagawa", "Kanagawa", "Japanese ink indigo with wave blue & sakura"),
+    CYBERPUNK("cyberpunk", "Cyberpunk", "Deep neon night with electric magenta & cyan"),
+    COFFEE("coffee", "Espresso", "Cozy roasted brown canvas with caramel accent"),
     MONOCHROME_INK("monochrome_ink", "Graphite", "Calm minimal dark gray monochrome"),
+
+    // Light — 12 themes
     LIGHT("light", "Clean Light", "Bright minimalist light theme", isLight = true),
+    YOUTUBE_LIGHT("youtube_light", "YouTube Light", "Pure crisp white with classic red accent", isLight = true),
     SEPIA_PAPER("sepia_paper", "Sepia", "Warm paper-tone reading theme", isLight = true),
     SKY_LIGHT("sky_light", "Frost Light", "Cool crisp light theme with blue accent", isLight = true),
     SAKURA_LIGHT("sakura_light", "Sakura", "Soft blush light theme with rose accent", isLight = true),
@@ -59,6 +81,9 @@ enum class ThemeOption(
     PEACH_LIGHT("peach_light", "Peach Cream", "Warm apricot light theme with coral accent", isLight = true),
     ROSE_GOLD_LIGHT("rose_gold_light", "Rose Gold", "Ivory blush light theme with rose gold accent", isLight = true),
     MINT_BLOSSOM_LIGHT("mint_blossom_light", "Mint Sage", "Airy pastel sage light theme with teal accent", isLight = true),
+    CATPPUCCIN_LATTE("catppuccin_latte", "Latte", "Soft Catppuccin Latte daylight palette with mauve", isLight = true),
+    SOLARIZED_LIGHT("solarized_light", "Solarized Light", "Warm cream reading canvas with calm ocean blue", isLight = true),
+    MATCHA_LIGHT("matcha_light", "Matcha", "Fresh sage cream theme with botanical green", isLight = true),
 }
 
 data class VideoItem(

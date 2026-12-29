@@ -59,6 +59,7 @@ import io.github.ytfloss.data.model.DownloadEngine
 import io.github.ytfloss.data.model.SponsorAction
 import io.github.ytfloss.data.model.StreamBufferPreset
 import io.github.ytfloss.data.model.StreamEngine
+import io.github.ytfloss.data.model.ThemeCategory
 import io.github.ytfloss.data.model.ThemeOption
 import io.github.ytfloss.data.model.UserControlHelpers
 import io.github.ytfloss.data.model.VideoCodecPreference
@@ -186,17 +187,20 @@ fun SettingsScreen(
             item(key = "themes_layout") {
                 var themeFilter by remember { mutableStateOf("All") }
                 val allCount = ThemeOption.entries.size
-                val darkCount = ThemeOption.entries.count { !it.isLight }
-                val lightCount = ThemeOption.entries.count { it.isLight }
+                val amoledCount = ThemeOption.entries.count { it.category == ThemeCategory.AMOLED }
+                val darkCount = ThemeOption.entries.count { it.category == ThemeCategory.DARK }
+                val lightCount = ThemeOption.entries.count { it.category == ThemeCategory.LIGHT }
                 val themeFilterOptions = listOf(
                     "All" to "All ($allCount)",
+                    "AMOLED" to "AMOLED ($amoledCount)",
                     "Dark" to "Dark ($darkCount)",
                     "Light" to "Light ($lightCount)",
                 )
                 val filteredThemes = remember(themeFilter) {
                     when (themeFilter) {
-                        "Dark" -> ThemeOption.entries.filter { !it.isLight }
-                        "Light" -> ThemeOption.entries.filter { it.isLight }
+                        "AMOLED" -> ThemeOption.entries.filter { it.category == ThemeCategory.AMOLED }
+                        "Dark" -> ThemeOption.entries.filter { it.category == ThemeCategory.DARK }
+                        "Light" -> ThemeOption.entries.filter { it.category == ThemeCategory.LIGHT }
                         else -> ThemeOption.entries
                     }
                 }
@@ -215,34 +219,64 @@ fun SettingsScreen(
                             val selected = option == settings.theme
                             Column(
                                 modifier = Modifier
-                                    .width(92.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (selected) 1f else 0.35f))
+                                    .width(104.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
                                     .border(
-                                        width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(12.dp),
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(14.dp),
                                     )
                                     .clickable { onThemeSelected(option) }
-                                    .padding(10.dp),
+                                    .padding(8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Box(
+                                // Mini app palette preview (background + surface bar + primary/secondary/tertiary dots)
+                                Column(
                                     modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(9.dp))
                                         .background(preview.background)
-                                        .border(2.dp, preview.primary, CircleShape),
-                                    contentAlignment = Alignment.Center,
+                                        .border(1.dp, preview.outline.copy(alpha = 0.7f), RoundedCornerShape(9.dp))
+                                        .padding(6.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    if (selected) {
-                                        Icon(Icons.Outlined.Check, null, tint = preview.primary, modifier = Modifier.size(16.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.size(10.dp).clip(CircleShape).background(preview.primary))
+                                            Box(Modifier.size(10.dp).clip(CircleShape).background(preview.secondary))
+                                            Box(Modifier.size(10.dp).clip(CircleShape).background(preview.tertiary))
+                                        }
+                                        if (selected) {
+                                            Icon(Icons.Outlined.Check, null, tint = preview.primary, modifier = Modifier.size(13.dp))
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(14.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(preview.surfaceContainerHigh),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.45f)
+                                                .height(14.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(preview.primaryContainer),
+                                        )
                                     }
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = option.label,
                                     style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -251,7 +285,7 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "${settings.theme.label} — ${settings.theme.description}",
+                        text = "${settings.theme.label} (${settings.theme.category.label}) — ${settings.theme.description}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

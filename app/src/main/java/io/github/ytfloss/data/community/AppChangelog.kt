@@ -13,6 +13,15 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.23",
+            title = "42 Proper Material 3 Themes (AMOLED, Dark & Light)",
+            highlights = listOf(
+                "Upgraded every theme to a complete opaque Material 3 palette (proper primaryContainer, secondary, tertiary, errorContainer, inverseSurface & 5 surface tiers — zero default purple leaks or translucent containers)",
+                "Expanded from 29 to 42 curated themes: 7 AMOLED, 23 Dark & 12 Light (+YouTube Dark/Light, OLED Emerald/Violet, One Dark, Solarized Dark/Light, Everforest, Kanagawa, Cyberpunk, Espresso, Catppuccin Latte & Matcha)",
+                "Added All / AMOLED / Dark / Light category filter chips and multi-swatch mini-card previews in Settings",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.22",
             title = "Bug Fixes",
             highlights = listOf(
