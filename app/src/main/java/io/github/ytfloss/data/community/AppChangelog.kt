@@ -13,6 +13,14 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.21",
+            title = "App Icon Fix",
+            highlights = listOf(
+                "Fixed adaptive launcher icon reverting to the default Android icon after install",
+                "Preserved PNG/XML extensions for launcher, monochrome, and splash drawables",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.20",
             title = "On-Device Taste Profile & Multi-Source Feed",
             highlights = listOf(

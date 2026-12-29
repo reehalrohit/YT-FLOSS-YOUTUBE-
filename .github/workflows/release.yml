@@ -116,11 +116,14 @@ jobs:
               TMP_ALIGNED="$RUNNER_TEMP/${abi}-aligned.apk"
               "$AAPT2" optimize \
                 --collapse-resource-names \
-                --shorten-resource-paths \
                 --deduplicate-entry-values \
                 --resources-config-path app/resources.cfg \
                 -o "$TMP_OPT" \
                 "$SRC"
+              echo "=== Checking launcher icon resources in $OUT ==="
+              ICON_DUMP="$("$AAPT2" dump resources "$TMP_OPT")"
+              echo "$ICON_DUMP" | grep -A 2 "drawable/ic_launcher_foreground_art" | grep -q "type=PNG" || { echo "::error::ic_launcher_foreground_art lost PNG extension!"; exit 1; }
+              echo "$ICON_DUMP" | grep -A 2 "drawable/ic_launcher_monochrome" | grep -q "type=XML" || { echo "::error::ic_launcher_monochrome lost XML extension!"; exit 1; }
               "$ZIPALIGN" -p -f 4 "$TMP_OPT" "$TMP_ALIGNED"
               rm -f "$TMP_OPT"
               ALIGN_FLAG=""
