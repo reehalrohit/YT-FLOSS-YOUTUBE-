@@ -10,12 +10,32 @@ on:
         description: 'Release tag (e.g. v0.3.24)'
         required: true
         default: 'v0.3.24'
+      mandatory:
+        description: 'Mark this release as a mandatory update'
+        required: false
+        type: boolean
+        default: false
+      min_version:
+        description: 'Optional minimum supported version (e.g. v0.3.24)'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.21)'
+        description: 'Release tag (e.g. v0.3.24)'
         required: true
         type: string
+      mandatory:
+        description: 'Mark this release as a mandatory update'
+        required: false
+        type: boolean
+        default: false
+      min_version:
+        description: 'Optional minimum supported version'
+        required: false
+        type: string
+        default: ''
       changelog_body:
         description: 'Optional custom changelog markdown bullets'
         required: false
@@ -179,8 +199,18 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
           CUSTOM_CHANGELOG: ${{ inputs.changelog_body }}
+          MANDATORY: ${{ inputs.mandatory }}
+          MIN_VERSION: ${{ inputs.min_version }}
         run: |
           {
+            if [ "$MANDATORY" = "true" ] || [ "$TAG" = "v0.3.24" ]; then
+              echo "> **⚠️ REQUIRED UPDATE [MANDATORY]** — Please update immediately to install the clean, Play Protect-compatible build."
+              echo ""
+            fi
+            if [ -n "$MIN_VERSION" ]; then
+              echo "[MIN_VERSION: $MIN_VERSION]"
+              echo ""
+            fi
             echo "### Changelog"
             if [ -n "$CUSTOM_CHANGELOG" ]; then
               printf '%s\n' "$CUSTOM_CHANGELOG"

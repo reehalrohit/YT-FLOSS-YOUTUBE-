@@ -1,9 +1,11 @@
 package io.github.ytfloss
 
 import io.github.ytfloss.data.community.AppChangelog
+import io.github.ytfloss.data.community.UpdateChecker
 import io.github.ytfloss.security.SignatureVerifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,8 +28,28 @@ class V0324PlayProtectCleanTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_24 first with Play Protect cleanup notes`() {
+    fun `UpdateChecker parses MANDATORY, REQUIRED, and MIN_VERSION control tags`() {
+        assertTrue(UpdateChecker.isMandatoryUpdate("0.3.23", "v0.3.24", "> **REQUIRED UPDATE [MANDATORY]**"))
+        assertTrue(UpdateChecker.isMandatoryUpdate("0.3.23", "v0.3.24", "Critical security fix [REQUIRED]"))
+        assertFalse(UpdateChecker.isMandatoryUpdate("0.3.24", "v0.3.24", "[MANDATORY]"))
+        assertFalse(UpdateChecker.isMandatoryUpdate("0.3.23", "v0.3.24", "Regular optional bug fixes"))
+
+        assertEquals("v0.3.24", UpdateChecker.parseMinRequiredVersion("Notes\n[MIN_VERSION: v0.3.24]\nMore"))
+        assertNull(UpdateChecker.parseMinRequiredVersion("No version tag here"))
+        assertTrue(UpdateChecker.isMandatoryUpdate("0.3.23", "v0.3.25", "[MIN_VERSION: v0.3.24]"))
+        assertFalse(UpdateChecker.isMandatoryUpdate("0.3.24", "v0.3.25", "[MIN_VERSION: v0.3.24]"))
+
+        val cleaned = UpdateChecker.stripControlTags("> [MANDATORY]\n[MIN_VERSION: v0.3.24]\n- Clean build")
+        assertFalse(cleaned.contains("[MANDATORY]"))
+        assertFalse(cleaned.contains("[MIN_VERSION"))
+        assertTrue(cleaned.contains("Clean build"))
+    }
+
+    @Test
+    fun `AppChangelog lists v0_3_24 first with Play Protect and mandatory update notes`() {
         assertEquals("v0.3.24", AppChangelog.entries.first().version)
-        assertTrue(AppChangelog.entries.first().highlights.any { it.contains("Play Protect") })
+        val text = AppChangelog.entries.first().highlights.joinToString(" ")
+        assertTrue(text.contains("Play Protect"))
+        assertTrue(text.contains("mandatory"))
     }
 }

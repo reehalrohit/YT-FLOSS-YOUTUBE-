@@ -19,6 +19,7 @@ object AppChangelog {
                 "Removed aggressive R8 homoglyph dictionary obfuscation, class repackaging & source-file stripping that triggered Play Protect false positives",
                 "Removed XOR-encoded anti-debug/anti-hook runtime scanner (AppGuard) while keeping transparent SHA-256 certificate verification in SignatureVerifier",
                 "Removed aapt2 resource-name collapsing from release builds so APKs stay clean and verifiable",
+                "Added mandatory update support: releases marked [MANDATORY] / [REQUIRED] or [MIN_VERSION: vX.Y.Z] show a non-dismissible update dialog (no Skip/Later) and override skipped tags",
             ),
         ),
         ChangelogEntry(

@@ -33,9 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import io.github.ytfloss.BuildConfig
 import io.github.ytfloss.data.community.AppChangelog
 import io.github.ytfloss.data.community.ReleaseInfo
+import io.github.ytfloss.data.community.UpdateChecker
 
 @Composable
 fun UpdateAvailableDialog(
@@ -48,22 +50,32 @@ fun UpdateAvailableDialog(
     onSkipVersion: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isMandatory = release.isMandatory
+    val canDismiss = !isMandatory && downloadProgress == null
+    val displayNotes = UpdateChecker.stripControlTags(release.notes).trim()
     AlertDialog(
-        onDismissRequest = { if (downloadProgress == null) onDismiss() },
+        onDismissRequest = { if (canDismiss) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = canDismiss,
+            dismissOnClickOutside = canDismiss,
+        ),
         icon = {
             Icon(
                 imageVector = Icons.Outlined.SystemUpdateAlt,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (isMandatory) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             )
         },
         title = {
             Column {
-                Text("Update Available", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = if (isMandatory) "Required Update" else "Update Available",
+                    style = MaterialTheme.typography.titleLarge,
+                )
                 Text(
                     text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (isMandatory) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
             }
         },
@@ -75,6 +87,21 @@ fun UpdateAvailableDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (isMandatory) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "This update is mandatory to continue using YT Floss. Please install ${release.tagName} now.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+
                 if (!canInstallPackages) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -121,7 +148,7 @@ fun UpdateAvailableDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = release.notes.trim().ifBlank { "Bug fixes, performance improvements, and V1+V2+V3 signed APK release." },
+                        text = displayNotes.ifBlank { "Bug fixes, performance improvements, and V1+V2+V3 signed APK release." },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp),
@@ -162,19 +189,23 @@ fun UpdateAvailableDialog(
                 }
             }
         },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = onSkipVersion,
-                    enabled = downloadProgress == null,
-                ) {
-                    Text("Skip")
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    enabled = downloadProgress == null,
-                ) {
-                    Text("Later")
+        dismissButton = if (isMandatory) {
+            null
+        } else {
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onSkipVersion,
+                        enabled = downloadProgress == null,
+                    ) {
+                        Text("Skip")
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = downloadProgress == null,
+                    ) {
+                        Text("Later")
+                    }
                 }
             }
         },

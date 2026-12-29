@@ -2229,12 +2229,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { info ->
                     _latestRelease.value = info
                     val isSkipped = settings.value.skippedUpdateTag.equals(info.tagName, ignoreCase = true)
-                    if (info.isUpdateAvailable && (!silent || !isSkipped)) {
+                    if (info.isUpdateAvailable && (info.isMandatory || !silent || !isSkipped)) {
                         _showUpdatePopup.value = true
                     }
                     if (!silent) {
                         _toastMessage.value = if (info.isUpdateAvailable) {
-                            "Update available: ${info.tagName}"
+                            if (info.isMandatory) {
+                                "Required update available: ${info.tagName}"
+                            } else {
+                                "Update available: ${info.tagName}"
+                            }
                         } else {
                             "You're on the latest version (${BuildConfig.VERSION_NAME})"
                         }
@@ -2248,10 +2252,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissUpdatePopup() {
+        if (_latestRelease.value?.isMandatory == true) return
         _showUpdatePopup.value = false
     }
 
     fun skipUpdateRelease(tagName: String) {
+        if (_latestRelease.value?.isMandatory == true) return
         _showUpdatePopup.value = false
         viewModelScope.launch {
             settingsRepo.setSkippedUpdateTag(tagName)

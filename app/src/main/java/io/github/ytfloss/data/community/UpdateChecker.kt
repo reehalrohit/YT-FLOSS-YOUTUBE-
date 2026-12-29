@@ -19,6 +19,8 @@ data class ReleaseInfo(
     val isUpdateAvailable: Boolean,
     val apkDownloadUrl: String? = null,
     val checksumsUrl: String? = null,
+    val isMandatory: Boolean = false,
+    val minRequiredVersion: String? = null,
 )
 
 class UpdateChecker(
@@ -64,13 +66,18 @@ class UpdateChecker(
                             }
                         }
                     }
+                    val minReq = parseMinRequiredVersion(notes)
+                    val updateAvailable = isNewerVersion(currentVersion, tag)
+                    val mandatory = updateAvailable && isMandatoryUpdate(currentVersion, tag, notes)
                     ReleaseInfo(
                         tagName = tag,
                         releaseUrl = htmlUrl,
                         notes = notes,
-                        isUpdateAvailable = isNewerVersion(currentVersion, tag),
+                        isUpdateAvailable = updateAvailable,
                         apkDownloadUrl = matchedApk ?: universalApk,
                         checksumsUrl = checksumsUrl,
+                        isMandatory = mandatory,
+                        minRequiredVersion = minReq,
                     )
                 }
             }
@@ -130,6 +137,25 @@ class UpdateChecker(
     }
 
     companion object {
+        private val MANDATORY_TAG_REGEX = Regex("""\[(MANDATORY|REQUIRED)]""", RegexOption.IGNORE_CASE)
+        private val MIN_VERSION_REGEX = Regex("""\[MIN_VERSION:\s*(v?\d+(?:\.\d+)*)]""", RegexOption.IGNORE_CASE)
+
+        fun parseMinRequiredVersion(notes: String): String? =
+            MIN_VERSION_REGEX.find(notes)?.groupValues?.getOrNull(1)?.trim()
+
+        fun isMandatoryUpdate(currentVersion: String, latestTag: String, notes: String): Boolean {
+            if (!isNewerVersion(currentVersion, latestTag)) return false
+            if (MANDATORY_TAG_REGEX.containsMatchIn(notes)) return true
+            val minVer = parseMinRequiredVersion(notes)
+            return minVer != null && isNewerVersion(currentVersion, minVer)
+        }
+
+        fun stripControlTags(notes: String): String =
+            notes.replace(MANDATORY_TAG_REGEX, "")
+                .replace(MIN_VERSION_REGEX, "")
+                .replace(Regex("""\n{3,}"""), "\n\n")
+                .trim()
+
         fun parseChecksumForFile(checksumsText: String, fileName: String): String? {
             return checksumsText.lineSequence()
                 .map { it.trim() }
