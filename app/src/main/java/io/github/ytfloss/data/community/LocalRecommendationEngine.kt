@@ -331,13 +331,17 @@ object LocalRecommendationEngine {
             var bestAdj = Double.NEGATIVE_INFINITY
             val lastCh = recentChannels.lastOrNull()
 
+            val hasOtherChannel = diversity >= 0.25 && lastCh != null &&
+                scored.any { it.candidate.video.channelName.lowercase(Locale.ROOT) != lastCh }
+
             for (i in scored.indices) {
                 val item = scored[i]
                 val ch = item.candidate.video.channelName.lowercase(Locale.ROOT)
-                val sameAsPrev = if (ch.isNotBlank() && ch == lastCh) 4.0 * diversity else 0.0
-                val chRepeat = recentChannels.count { it == ch } * 1.3 * diversity
+                if (hasOtherChannel && ch == lastCh) continue
+                val sameAsPrev = if (ch.isNotBlank() && ch == lastCh) 10.0 * diversity else 0.0
+                val chRepeat = recentChannels.count { it == ch } * 2.5 * diversity
                 val topTopic = item.reason.matchedTopics.firstOrNull()
-                val topicFatigue = if (topTopic != null) (topicCounts[topTopic] ?: 0) * 1.15 * diversity else 0.0
+                val topicFatigue = if (topTopic != null) (topicCounts[topTopic] ?: 0) * 1.4 * diversity else 0.0
                 val adj = item.reason.finalScore - sameAsPrev - chRepeat - topicFatigue
                 if (adj > bestAdj) {
                     bestAdj = adj
