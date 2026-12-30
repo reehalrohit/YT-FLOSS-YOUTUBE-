@@ -96,7 +96,7 @@ jobs:
           Write-Host "Creating minimal headless Windows JRE via jlink..."
           if (Test-Path "desktop/bin/jre") { Remove-Item -Recurse -Force "desktop/bin/jre" }
           & "$env:JAVA_HOME\bin\jlink.exe" `
-            --add-modules java.base,java.logging,java.net.http,java.scripting,jdk.crypto.ec,java.xml,jdk.charsets `
+            --add-modules java.base,java.desktop,java.logging,java.net.http,java.scripting,jdk.charsets,jdk.crypto.ec,jdk.dynalink,jdk.unsupported,java.xml `
             --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
             --output "desktop/bin/jre"
           if (-not (Test-Path "desktop/bin/jre/bin/java.exe")) {
@@ -113,14 +113,14 @@ jobs:
             throw "NewPipe bridge ping smoke test failed: $pingOut"
           }
 
-          Write-Host "Testing live NewPipe suggestion request (non-fatal if runner IP is throttled)..."
-          $sugOut = ('{"id":"2","cmd":"suggest","query":"rust programming"}' | & "desktop/bin/jre/bin/java.exe" `
-            "-Xmx128m" "-Dfile.encoding=UTF-8" `
+          Write-Host "Testing live NewPipe suggest & stream extraction (non-fatal if runner IP is throttled)..."
+          $liveOut = (@('{"id":"2","cmd":"suggest","query":"rust programming"}', '{"id":"3","cmd":"stream","url":"dQw4w9WgXcQ"}') | & "desktop/bin/jre/bin/java.exe" `
+            "-Xmx256m" "-Dfile.encoding=UTF-8" `
             "-cp" "desktop/bin/newpipe/newpipe-bridge.jar;desktop/bin/newpipe/lib/*" `
             "io.github.ytfloss.bridge.NewPipeBridge") -join "`n"
-          Write-Host "Bridge suggest response: $sugOut"
-          if ($sugOut -match 'NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|UnsatisfiedLinkError') {
-            throw "Missing runtime class/module in bundled JRE: $sugOut"
+          Write-Host "Bridge live response (first 600 chars): $($liveOut.Substring(0, [Math]::Min(600, $liveOut.Length)))"
+          if ($liveOut -match 'NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|UnsatisfiedLinkError') {
+            throw "Missing runtime class/module in bundled JRE: $liveOut"
           }
 
       - name: Bundle latest yt-dlp.exe and ffmpeg.exe
