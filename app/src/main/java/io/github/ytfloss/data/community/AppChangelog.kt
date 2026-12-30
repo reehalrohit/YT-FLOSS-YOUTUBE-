@@ -13,6 +13,15 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.27",
+            title = "Stream Playback Hotfix",
+            highlights = listOf(
+                "Fixed 'Stream error: t31' crash in yt-dlp/NewPipe extraction caused by overly aggressive R8 shrinking rules",
+                "Passed account cookies consistently to yt-dlp's fallback stream resolver and surfaced real error causes instead of swallowing them",
+                "Added a helpful sign-in tip when YouTube returns LOGIN_REQUIRED / bot verification errors",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.26",
             title = "Android APK Size Optimization",
             highlights = listOf(

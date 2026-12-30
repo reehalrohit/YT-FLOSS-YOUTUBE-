@@ -1479,10 +1479,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     trySmartReplace(video, expand = expand)
                     return@onFailure
                 }
+                val readableError = generateSequence(err) { it.cause }
+                    .mapNotNull { it.message?.trim() }
+                    .firstOrNull { it.length > 6 }
+                    ?: err.message
+                    ?: "Failed to extract stream"
                 _playerState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = err.message ?: "Failed to extract stream",
+                        errorMessage = readableError,
                     )
                 }
             }

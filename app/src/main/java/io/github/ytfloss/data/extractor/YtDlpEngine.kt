@@ -86,25 +86,44 @@ class YtDlpEngine(
 
         // Use --dump-single-json directly so we keep is_live, live_status, manifest_url,
         // protocol, channel_url, and subtitles that youtubedl-android's VideoInfo mapper drops.
+        var rawError: Throwable? = null
+        val cookiesFile = cookiesFileProvider?.invoke()?.takeIf { it.exists() && it.length() > 0L }
         val rawParsed = runCatching {
             val req = YoutubeDLRequest(url).apply {
                 addOption("--dump-single-json")
                 addOption("--no-playlist")
                 addOption("--no-warnings")
-                cookiesFileProvider?.invoke()?.takeIf { it.exists() && it.length() > 0L }?.let { cookiesFile ->
-                    addOption("--cookies", cookiesFile.absolutePath)
-                }
+                cookiesFile?.let { addOption("--cookies", it.absolutePath) }
             }
             val resp = YoutubeDL.getInstance().execute(req, null, null)
             parseYtDlpJson(resp.out, url)
-        }.getOrNull()
+        }.onFailure { rawError = it }.getOrNull()
 
         if (rawParsed != null && rawParsed.hasPlayableStream) {
             return@withContext rawParsed
         }
 
-        // Fallback to standard mapper if JSON execution returned empty/unplayable output
-        val info = YoutubeDL.getInstance().getInfo(url)
+        // If YouTube explicitly demanded login/bot-verification, surface that real error
+        // instead of masking it with a second failing call.
+        val rawMsg = rawError?.message.orEmpty()
+        if (rawMsg.contains("Sign in to confirm", ignoreCase = true) ||
+            rawMsg.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+            rawMsg.contains("not a bot", ignoreCase = true)
+        ) {
+            throw rawError!!
+        }
+
+        // Fallback to standard mapper (passing cookies when available)
+        val infoReq = YoutubeDLRequest(url).apply {
+            addOption("--no-playlist")
+            addOption("--no-warnings")
+            cookiesFile?.let { addOption("--cookies", it.absolutePath) }
+        }
+        val info = runCatching {
+            YoutubeDL.getInstance().getInfo(infoReq)
+        }.getOrElse { fallbackErr ->
+            throw (rawError?.takeIf { !it.message.isNullOrBlank() } ?: fallbackErr)
+        }
         val formats = info.formats.orEmpty()
 
         var hlsUrl: String? = info.manifestUrl?.takeIf {

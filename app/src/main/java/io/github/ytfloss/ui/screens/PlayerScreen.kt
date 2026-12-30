@@ -1295,6 +1295,17 @@ fun PlayerScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text("Stream error: $errorMessage", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                            if (errorMessage.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                                errorMessage.contains("not a bot", ignoreCase = true) ||
+                                errorMessage.contains("Sign in to confirm", ignoreCase = true)
+                            ) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Tip: Sign in via Library → YouTube Account, then tap Retry or Try yt-dlp.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val fallbackEngine = if (details?.resolvedBy == StreamEngine.YTDLP) StreamEngine.NEWPIPE else StreamEngine.YTDLP
