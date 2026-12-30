@@ -90,10 +90,13 @@ jobs:
             throw "newpipe-bridge.jar was not produced!"
           }
 
+          Write-Host "Inspecting required JDK modules via jdeps..."
+          & "$env:JAVA_HOME\bin\jdeps.exe" --ignore-missing-deps --multi-release 21 --print-module-deps -cp "desktop/bin/newpipe/lib/*" "desktop/bin/newpipe/newpipe-bridge.jar"
+
           Write-Host "Creating minimal headless Windows JRE via jlink..."
           if (Test-Path "desktop/bin/jre") { Remove-Item -Recurse -Force "desktop/bin/jre" }
           & "$env:JAVA_HOME\bin\jlink.exe" `
-            --add-modules java.base,java.logging,java.net.http,java.scripting,jdk.crypto.ec,java.xml `
+            --add-modules java.base,java.logging,java.net.http,java.scripting,jdk.crypto.ec,java.xml,jdk.charsets `
             --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
             --output "desktop/bin/jre"
           if (-not (Test-Path "desktop/bin/jre/bin/java.exe")) {
@@ -101,13 +104,23 @@ jobs:
           }
 
           Write-Host "Smoke testing NewPipe bridge ping with bundled JRE..."
-          $pingOut = '{"id":"1","cmd":"ping"}' | & "desktop/bin/jre/bin/java.exe" `
-            -Xmx128m -Dfile.encoding=UTF-8 `
-            -cp "desktop/bin/newpipe/newpipe-bridge.jar;desktop/bin/newpipe/lib/*" `
-            io.github.ytfloss.bridge.NewPipeBridge
+          $pingOut = ('{"id":"1","cmd":"ping"}' | & "desktop/bin/jre/bin/java.exe" `
+            "-Xmx128m" "-Dfile.encoding=UTF-8" `
+            "-cp" "desktop/bin/newpipe/newpipe-bridge.jar;desktop/bin/newpipe/lib/*" `
+            "io.github.ytfloss.bridge.NewPipeBridge") -join "`n"
           Write-Host "Bridge ping response: $pingOut"
           if ($pingOut -notmatch '"ok":true' -or $pingOut -notmatch 'v0\.26\.5') {
             throw "NewPipe bridge ping smoke test failed: $pingOut"
+          }
+
+          Write-Host "Testing live NewPipe suggestion request (non-fatal if runner IP is throttled)..."
+          $sugOut = ('{"id":"2","cmd":"suggest","query":"rust programming"}' | & "desktop/bin/jre/bin/java.exe" `
+            "-Xmx128m" "-Dfile.encoding=UTF-8" `
+            "-cp" "desktop/bin/newpipe/newpipe-bridge.jar;desktop/bin/newpipe/lib/*" `
+            "io.github.ytfloss.bridge.NewPipeBridge") -join "`n"
+          Write-Host "Bridge suggest response: $sugOut"
+          if ($sugOut -match 'NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|UnsatisfiedLinkError') {
+            throw "Missing runtime class/module in bundled JRE: $sugOut"
           }
 
       - name: Bundle latest yt-dlp.exe and ffmpeg.exe
