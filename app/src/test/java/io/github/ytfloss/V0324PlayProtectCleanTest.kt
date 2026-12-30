@@ -46,9 +46,10 @@ class V0324PlayProtectCleanTest {
     }
 
     @Test
-    fun `AppChangelog lists v0_3_24 first with Play Protect and mandatory update notes`() {
-        assertEquals("v0.3.24", AppChangelog.entries.first().version)
-        val text = AppChangelog.entries.first().highlights.joinToString(" ")
+    fun `AppChangelog lists v0_3_24 with Play Protect and mandatory update notes`() {
+        val entry = AppChangelog.entries.firstOrNull { it.version == "v0.3.24" }
+        assertTrue("v0.3.24 entry missing from AppChangelog", entry != null)
+        val text = entry!!.highlights.joinToString(" ")
         assertTrue(text.contains("Play Protect"))
         assertTrue(text.contains("mandatory"))
     }
