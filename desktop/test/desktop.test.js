@@ -128,6 +128,139 @@ test('compareVersions compares semver release tags accurately', () => {
   assert.equal(compareVersions('v0.3.22', '0.3.23'), -1);
 });
 
+test('CookieStore parses Netscape, JSON, and Cookie header inputs and enforces domain allowlist', () => {
+  const {
+    CookieStore,
+    parseAnyCookieInput,
+    isAllowedCookieDomain,
+    buildAuthorizationHeader,
+    toNetscapeFormat,
+  } = require('../src/main/cookieStore');
+
+  const netscape = [
+    '# Netscape HTTP Cookie File',
+    '.youtube.com\tTRUE\t/\tTRUE\t1893456000\tSAPISID\tabc123',
+    '.evil.example\tTRUE\t/\tTRUE\t1893456000\tSESSION\tstealme',
+    '#HttpOnly_.google.com\tTRUE\t/\tTRUE\t1893456000\tSID\tsidval',
+  ].join('\n');
+  assert.equal(parseAnyCookieInput(netscape).length, 3);
+  assert.equal(isAllowedCookieDomain('.youtube.com'), true);
+  assert.equal(isAllowedCookieDomain('.evil.example'), false);
+
+  const jsonRaw = JSON.stringify([
+    { domain: '.youtube.com', path: '/', name: '__Secure-3PAPISID', value: 'secval', secure: true, expirationDate: 1893456000 },
+  ]);
+  assert.equal(parseAnyCookieInput(jsonRaw).length, 1);
+  assert.equal(parseAnyCookieInput('Cookie: SAPISID=xyz; LOGIN_INFO=ok').length, 2);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-floss-cookie-'));
+  try {
+    const cs = new CookieStore(tmpDir, null);
+    const st = cs.saveFromRawInput(netscape, 'Test Import');
+    assert.equal(st.isSignedIn, true);
+    assert.equal(st.cookieCount, 2);
+    assert.doesNotMatch(cs.toString(), /abc123|sidval/);
+
+    const auth = buildAuthorizationHeader(cs.cookies, 'https://www.youtube.com', 1700000000);
+    assert.match(auth, /^SAPISIDHASH 1700000000_[0-9a-f]{40}$/);
+    assert.match(toNetscapeFormat(cs.cookies), /SAPISID\tabc123/);
+    assert.ok(fs.existsSync(cs.getRuntimeCookiesFile()));
+
+    cs.setProfile({ name: 'Rohit', handle: '@rohit', avatarUrl: 'https://yt3.ggpht.com/a.jpg' });
+    const reloaded = new CookieStore(tmpDir, null);
+    assert.equal(reloaded.getAccountState().isSignedIn, true);
+    assert.equal(reloaded.getAccountState().profile.name, 'Rohit');
+
+    reloaded.clear();
+    assert.equal(reloaded.getAccountState().isSignedIn, false);
+    assert.equal(reloaded.getRuntimeCookiesFile(), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('InnerTube parsers extract profile, videos, channels, playlists, and loggedOut state', () => {
+  const {
+    isLoggedOutResponse,
+    parseAccountProfile,
+    parseVideos,
+    parseChannels,
+    parsePlaylists,
+    extractContinuationToken,
+  } = require('../src/main/innerTube');
+
+  assert.equal(isLoggedOutResponse({ responseContext: { mainAppWebResponseContext: { loggedOut: true } } }), true);
+  assert.equal(isLoggedOutResponse({ responseContext: { serviceTrackingParams: [{ params: [{ key: 'logged_in', value: '0' }] }] } }), true);
+  assert.equal(isLoggedOutResponse({ responseContext: { mainAppWebResponseContext: { loggedOut: false } } }), false);
+
+  const profile = parseAccountProfile({
+    activeAccountHeaderRenderer: {
+      accountName: { simpleText: 'Alex' },
+      channelHandle: { simpleText: '@alex' },
+      accountPhoto: { thumbnails: [{ url: '//yt3.ggpht.com/small.jpg' }, { url: '//yt3.ggpht.com/big.jpg' }] },
+    },
+  });
+  assert.equal(profile.name, 'Alex');
+  assert.equal(profile.handle, '@alex');
+  assert.equal(profile.avatarUrl, 'https://yt3.ggpht.com/big.jpg');
+
+  const vids = parseVideos({
+    videoRenderer: {
+      videoId: 'dQw4w9WgXcQ',
+      title: { runs: [{ text: 'Demo Video' }] },
+      ownerText: { runs: [{ text: 'Demo Channel', navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: '/@demo' } } }] },
+      lengthText: { simpleText: '3:33' },
+      viewCountText: { simpleText: '1.2M views' },
+      publishedTimeText: { simpleText: '2 days ago' },
+    },
+  });
+  assert.equal(vids.length, 1);
+  assert.equal(vids[0].durationSeconds, 213);
+  assert.equal(vids[0].channelUrl, 'https://www.youtube.com/@demo');
+
+  const channels = parseChannels({
+    channelRenderer: {
+      channelId: 'UC123',
+      title: { simpleText: 'Creator One' },
+      navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: '/@creator1' } },
+    },
+  });
+  assert.equal(channels.length, 1);
+  assert.equal(channels[0].channelName, 'Creator One');
+
+  const pls = parsePlaylists({
+    playlistRenderer: { playlistId: 'PL_CUSTOM_1', title: { simpleText: 'Coding' }, videoCount: '12' },
+    gridPlaylistRenderer: { playlistId: 'WL', title: { simpleText: 'Watch Later' } },
+  });
+  assert.equal(pls.length, 1);
+  assert.equal(pls[0].playlistId, 'PL_CUSTOM_1');
+
+  assert.equal(
+    extractContinuationToken({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: 'TOK_1' } } } }),
+    'TOK_1',
+  );
+});
+
+test('AppStore mergeSyncedData keeps local items and merges synced YouTube data', () => {
+  const tmpFile = path.join(os.tmpdir(), `yt-floss-sync-${Date.now()}.json`);
+  try {
+    const store = new AppStore(tmpFile);
+    store.toggleWatchLater({ id: 'local111111', title: 'Local Video', channelName: 'LocalCh' });
+    store.mergeSyncedData({
+      subscriptions: [{ channelName: 'SyncedCh', channelUrl: 'https://www.youtube.com/@synced' }],
+      watchLater: [{ id: 'remote22222', title: 'Remote WL', channelName: 'SyncedCh' }],
+      likedVideos: [{ id: 'liked333333', title: 'Liked One', channelName: 'SyncedCh' }],
+      playlists: [{ playlistId: 'PL123', title: 'Favs', videos: [{ id: 'plvid444444', title: 'Fav Vid', channelName: 'SyncedCh' }] }],
+    });
+    assert.equal(store.getState().subscriptions.length, 1);
+    assert.equal(store.getState().watchLater.length, 2);
+    assert.equal(store.getState().likedVideos.length, 1);
+    assert.equal(store.getState().playlists[0].videos.length, 1);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});
+
 test('renderer adheres to CSP and avoids innerHTML sinks', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
   const js = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');

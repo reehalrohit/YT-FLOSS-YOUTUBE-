@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
   audioFormat: 'mp3',
   downloadSubtitles: false,
   sidebarCollapsed: false,
+  useAccountCookies: true,
 };
 
 const TOPIC_HALF_LIFE_MS = 21 * 24 * 60 * 60 * 1000;
@@ -389,6 +390,64 @@ class AppStore {
       lastChannel = picked.video.channelName;
     }
     return result;
+  }
+
+  mergeSyncedData({ subscriptions, watchLater, likedVideos, watchHistory, playlists } = {}) {
+    if (Array.isArray(subscriptions) && subscriptions.length > 0) {
+      const map = new Map();
+      for (const s of [...subscriptions, ...this.state.subscriptions]) {
+        const key = s.channelUrl || s.channelName;
+        if (key && !map.has(key)) map.set(key, s);
+      }
+      this.state.subscriptions = [...map.values()];
+    }
+    if (Array.isArray(watchLater) && watchLater.length > 0) {
+      const map = new Map();
+      for (const v of [...watchLater, ...this.state.watchLater]) {
+        if (v && v.id && !map.has(v.id)) map.set(v.id, v);
+      }
+      this.state.watchLater = [...map.values()].slice(0, 250);
+    }
+    if (Array.isArray(likedVideos) && likedVideos.length > 0) {
+      const map = new Map();
+      for (const v of [...likedVideos, ...this.state.likedVideos]) {
+        if (v && v.id && !map.has(v.id)) map.set(v.id, v);
+      }
+      this.state.likedVideos = [...map.values()].slice(0, 250);
+    }
+    if (Array.isArray(watchHistory) && watchHistory.length > 0) {
+      const map = new Map();
+      for (const v of [...watchHistory, ...this.state.watchHistory]) {
+        if (v && v.id && !map.has(v.id)) map.set(v.id, v);
+      }
+      this.state.watchHistory = [...map.values()].slice(0, 300);
+    }
+    if (Array.isArray(playlists) && playlists.length > 0) {
+      const map = new Map();
+      for (const p of this.state.playlists) map.set(p.id, p);
+      for (const rp of playlists) {
+        const id = rp.id || `yt_${rp.playlistId}`;
+        if (!map.has(id)) {
+          map.set(id, {
+            id,
+            name: rp.name || rp.title || 'YouTube Playlist',
+            videos: Array.isArray(rp.videos) ? rp.videos : [],
+            syncedFromYouTube: true,
+            createdAt: Date.now(),
+          });
+        } else if (Array.isArray(rp.videos) && rp.videos.length > 0) {
+          const existing = map.get(id);
+          const vMap = new Map();
+          for (const v of [...rp.videos, ...(existing.videos || [])]) {
+            if (v && v.id && !vMap.has(v.id)) vMap.set(v.id, v);
+          }
+          map.set(id, { ...existing, name: rp.name || existing.name, videos: [...vMap.values()] });
+        }
+      }
+      this.state.playlists = [...map.values()];
+    }
+    this.save();
+    return this.state;
   }
 
   resetTasteProfile() {

@@ -23,9 +23,10 @@
   };
 
   const state = {
-    version: '0.3.25',
+    version: '0.3.26',
     themes: [],
     data: null,
+    account: null,
     profile: null,
     binaries: null,
     currentView: 'home',
@@ -191,6 +192,12 @@
       qs('sectionHeader').classList.remove('hidden');
       renderSectionHeader('Watch Later');
       renderVideoGrid(state.data.watchLater || [], 'No videos saved to Watch Later yet.');
+    } else if (view === 'liked') {
+      showSection('feed');
+      qs('categoryBar').classList.add('hidden');
+      qs('sectionHeader').classList.remove('hidden');
+      renderSectionHeader('Liked Videos');
+      renderVideoGrid(state.data.likedVideos || [], 'No liked videos yet. Like a video or sync your YouTube account.');
     } else if (view === 'history') {
       showSection('feed');
       qs('categoryBar').classList.add('hidden');
@@ -209,6 +216,9 @@
     } else if (view === 'downloads') {
       showSection('panel');
       renderDownloadsPanel();
+    } else if (view === 'account') {
+      showSection('panel');
+      renderAccountPanel();
     } else if (view === 'profile') {
       showSection('panel');
       renderProfilePanel();
@@ -218,6 +228,188 @@
     }
     syncMiniPlayerVisibility();
     qs('contentArea').scrollTop = 0;
+  }
+
+  function updateAccountTopBar() {
+    const acc = state.account;
+    const avatarWrap = qs('accountTopAvatar');
+    const label = qs('accountTopLabel');
+    if (!avatarWrap || !label) return;
+    clear(avatarWrap);
+    if (acc && acc.isSignedIn) {
+      const name = acc.profile?.name || 'YouTube';
+      label.textContent = name.split(' ')[0].slice(0, 14);
+      if (acc.profile?.avatarUrl) {
+        avatarWrap.appendChild(el('img', {
+          src: acc.profile.avatarUrl,
+          alt: name,
+          class: 'account-top-avatar',
+        }));
+      } else {
+        avatarWrap.textContent = name.slice(0, 1).toUpperCase();
+      }
+    } else {
+      avatarWrap.textContent = '?';
+      label.textContent = 'Sign in';
+    }
+  }
+
+  function renderAccountPanel() {
+    const panel = qs('panelView');
+    clear(panel);
+    const acc = state.account || { isSignedIn: false };
+
+    if (!acc.isSignedIn) {
+      panel.appendChild(el('div', { class: 'panel-card' },
+        el('h2', { text: 'YouTube Account Sign-In' }),
+        el('div', { class: 'muted-small', style: { marginBottom: '14px' }, text: 'Optionally sign in to sync your personalized Home feed, Subscriptions, Watch Later, Liked Videos, Watch History, and Playlists, and pass cookies to yt-dlp for age-restricted videos. Credentials are stored locally encrypted with Windows DPAPI and never sent to third-party servers.' }),
+        el('div', { class: 'account-actions-row' },
+          el('button', {
+            type: 'button',
+            class: 'pill-btn primary',
+            text: 'Sign in with YouTube',
+            onClick: async () => {
+              showToast('Opening YouTube sign-in window...');
+              const res = await api.openAccountSignIn();
+              if (res && res.ok) {
+                state.account = res.account;
+                updateAccountTopBar();
+                renderCategories();
+                renderAccountPanel();
+                showToast('Signed in to YouTube!');
+              } else if (res && res.message) {
+                showToast(res.message);
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'pill-btn',
+            text: 'Import cookies.txt / JSON',
+            onClick: async () => {
+              const res = await api.importCookiesFile();
+              if (res && res.ok) {
+                state.account = res.account;
+                updateAccountTopBar();
+                renderCategories();
+                renderAccountPanel();
+                showToast('Cookies imported & signed in!');
+              } else if (res && !res.cancelled && res.message) {
+                showToast(res.message);
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'pill-btn subtle',
+            text: 'Paste Cookies',
+            onClick: () => {
+              qs('cookiePasteInput').value = '';
+              qs('cookieDialog').showModal();
+            },
+          }),
+        ),
+      ));
+      return;
+    }
+
+    const name = acc.profile?.name || 'Signed-In Account';
+    const handle = acc.profile?.handle || '';
+    const lastSync = acc.lastSyncMs ? new Date(acc.lastSyncMs).toLocaleString() : 'Not synced yet';
+    const avatarNode = acc.profile?.avatarUrl
+      ? el('img', { src: acc.profile.avatarUrl, alt: name, class: 'account-hero-avatar' })
+      : el('div', { class: 'account-hero-avatar', text: name.slice(0, 1).toUpperCase() });
+
+    const cookiesCheck = el('input', { type: 'checkbox', checked: Boolean(state.data.settings.useAccountCookies) });
+    cookiesCheck.addEventListener('change', async () => {
+      state.data.settings = await api.updateSettings({ useAccountCookies: cookiesCheck.checked });
+      showToast(cookiesCheck.checked ? 'yt-dlp will use account cookies' : 'yt-dlp will run signed out');
+    });
+
+    panel.appendChild(el('div', { class: 'panel-card' },
+      el('div', { class: 'account-hero' },
+        avatarNode,
+        el('div', {},
+          el('h2', { style: { margin: '0 0 2px' }, text: name }),
+          handle ? el('div', { class: 'muted-small', text: handle }) : null,
+          el('div', { class: 'muted-small', text: `${acc.methodLabel || 'Signed in'} • ${acc.cookieCount} cookies • Last sync: ${lastSync}` }),
+        ),
+      ),
+      el('label', { class: 'check-row' }, cookiesCheck, el('span', { text: 'Use account cookies with yt-dlp (age-restricted / Watch Later / private streams)' })),
+      el('div', { class: 'account-actions-row' },
+        el('button', {
+          type: 'button',
+          class: 'pill-btn primary',
+          text: 'Sync Account Now',
+          onClick: async () => {
+            showToast('Syncing YouTube account...');
+            const res = await api.syncAccount();
+            if (res && res.ok) {
+              state.account = res.account;
+              state.data = res.state;
+              updateAccountTopBar();
+              renderAccountPanel();
+              const c = res.counts;
+              showToast(`Synced ${c.subscriptions} subs, ${c.watchLater} WL, ${c.likedVideos} liked, ${c.playlists} playlists`);
+            } else {
+              showToast(res?.message || 'Account sync failed');
+            }
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'pill-btn primary-soft',
+          text: 'Open YouTube Home Feed',
+          onClick: () => {
+            state.activeCategory = 'yt_home';
+            renderCategories();
+            navigate('home');
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'pill-btn',
+          text: 'Subscriptions Feed',
+          onClick: () => {
+            state.activeCategory = 'yt_subs';
+            renderCategories();
+            navigate('home');
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'pill-btn',
+          text: 'Refresh Profile',
+          onClick: async () => {
+            const res = await api.refreshAccountProfile();
+            if (res && res.ok) {
+              state.account = res.account;
+              updateAccountTopBar();
+              renderAccountPanel();
+              showToast('Profile refreshed');
+            } else {
+              showToast(res?.message || 'Could not refresh profile');
+            }
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'pill-btn danger',
+          text: 'Sign Out',
+          onClick: async () => {
+            const res = await api.signOutAccount();
+            state.account = res.account;
+            if (state.activeCategory === 'yt_home' || state.activeCategory === 'yt_subs') {
+              state.activeCategory = 'for_you';
+            }
+            updateAccountTopBar();
+            renderCategories();
+            renderAccountPanel();
+            showToast('Signed out of YouTube');
+          },
+        }),
+      ),
+    ));
   }
 
   function renderSectionHeader(title, rightEl) {
@@ -230,7 +422,10 @@
   function renderCategories() {
     const bar = qs('categoryBar');
     clear(bar);
-    for (const cat of CATEGORIES) {
+    const cats = state.account?.isSignedIn
+      ? [{ id: 'yt_home', label: 'YouTube Home' }, { id: 'yt_subs', label: 'Sub Feed' }, ...CATEGORIES]
+      : CATEGORIES;
+    for (const cat of cats) {
       bar.appendChild(el('button', {
         type: 'button',
         class: `chip${state.activeCategory === cat.id ? ' active' : ''}`,
@@ -256,10 +451,13 @@
   }
 
   async function loadFeed(category) {
-    setFeedStatus('Loading videos via yt-dlp...');
+    setFeedStatus(category.startsWith('yt_') ? 'Loading signed-in YouTube feed...' : 'Loading videos via yt-dlp...');
     clear(qs('videoGrid'));
     try {
-      const list = await api.getFeed(category);
+      let list = [];
+      if (category === 'yt_home') list = await api.getAccountHomeFeed();
+      else if (category === 'yt_subs') list = await api.getAccountSubscriptionsFeed();
+      else list = await api.getFeed(category);
       state.feedVideos = list || [];
       setFeedStatus('');
       renderVideoGrid(state.feedVideos, 'No videos returned. Try searching above.');
@@ -959,6 +1157,7 @@
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.addEventListener('click', () => navigate(btn.dataset.view));
     });
+    qs('accountTopBtn').addEventListener('click', () => navigate('account'));
     qs('openDownloadsTopBtn').addEventListener('click', () => navigate('downloads'));
     qs('openThemeQuickBtn').addEventListener('click', () => navigate('settings'));
 
@@ -1244,7 +1443,29 @@
       openPlaylistDialog();
     });
 
-    // Live download events from main process
+    // Cookie Import Dialog
+    qs('cookieCancelBtn').addEventListener('click', () => qs('cookieDialog').close());
+    qs('cookieSaveBtn').addEventListener('click', async () => {
+      const raw = qs('cookiePasteInput').value.trim();
+      if (!raw) {
+        showToast('Paste cookies first');
+        return;
+      }
+      const res = await api.importCookiesText(raw);
+      if (res && res.ok) {
+        qs('cookieDialog').close();
+        qs('cookiePasteInput').value = '';
+        state.account = res.account;
+        updateAccountTopBar();
+        renderCategories();
+        if (state.currentView === 'account') renderAccountPanel();
+        showToast('Signed in with imported cookies!');
+      } else {
+        showToast(res?.message || 'Could not parse cookies');
+      }
+    });
+
+    // Live download & account events from main process
     api.onDownloadProgress((record) => {
       const list = state.data.downloads || [];
       const idx = list.findIndex((d) => d.id === record.id);
@@ -1253,6 +1474,12 @@
       state.data.downloads = list;
       updateDlBadge();
       if (state.currentView === 'downloads') renderDownloadsPanel();
+    });
+    api.onAccountChanged((account) => {
+      state.account = account;
+      updateAccountTopBar();
+      renderCategories();
+      if (state.currentView === 'account') renderAccountPanel();
     });
 
     // Keyboard shortcuts
@@ -1281,6 +1508,7 @@
     state.version = boot.version;
     state.themes = boot.themes || [];
     state.data = boot.state;
+    state.account = boot.account || { isSignedIn: false };
     state.profile = boot.profile;
     state.binaries = boot.binaries;
 
@@ -1289,6 +1517,7 @@
     }
     applyTheme(state.data.settings.themeId);
     updateDlBadge();
+    updateAccountTopBar();
     renderCategories();
     wireEvents();
     loadFeed(state.activeCategory);

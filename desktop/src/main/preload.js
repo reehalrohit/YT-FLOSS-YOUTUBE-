@@ -43,9 +43,23 @@ contextBridge.exposeInMainWorld('ytfloss', {
   checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
   getAppVersion: () => ipcRenderer.invoke('app:version'),
 
+  openAccountSignIn: () => ipcRenderer.invoke('account:signin-window'),
+  importCookiesText: (raw) => ipcRenderer.invoke('account:import-cookies-text', raw),
+  importCookiesFile: () => ipcRenderer.invoke('account:import-cookies-file'),
+  signOutAccount: () => ipcRenderer.invoke('account:signout'),
+  refreshAccountProfile: () => ipcRenderer.invoke('account:refresh-profile'),
+  syncAccount: () => ipcRenderer.invoke('account:sync'),
+  getAccountHomeFeed: () => ipcRenderer.invoke('account:home-feed'),
+  getAccountSubscriptionsFeed: () => ipcRenderer.invoke('account:subscriptions-feed'),
+
   onDownloadProgress: (callback) => {
     const handler = (_event, record) => callback(record);
     ipcRenderer.on('dl:progress', handler);
     return () => ipcRenderer.removeListener('dl:progress', handler);
+  },
+  onAccountChanged: (callback) => {
+    const handler = (_event, account) => callback(account);
+    ipcRenderer.on('account:changed', handler);
+    return () => ipcRenderer.removeListener('account:changed', handler);
   },
 });

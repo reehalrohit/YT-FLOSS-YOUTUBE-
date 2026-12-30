@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -9,14 +9,153 @@ const { spawn } = require('node:child_process');
 
 const { THEMES, getThemeById } = require('./themes');
 const { AppStore } = require('./store');
+const { CookieStore, hasAuthCookieSet } = require('./cookieStore');
+const { InnerTubeClient } = require('./innerTube');
 const { getBinPaths, getYtDlpVersion, checkFfmpegAvailable, updateYtDlp } = require('./binManager');
 const { searchVideos, getFeed, getChannelVideos, getStreamInfo, DownloadManager } = require('./ytdlp');
 const { fetchSponsorSegments, fetchRydVotes, fetchSearchSuggestions, checkForUpdates } = require('./communityApis');
 const { isSafeHttpUrl } = require('./formatters');
 
+const AUTH_PARTITION = 'persist:youtube-auth';
+const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
+
 let mainWindow = null;
+let authWindow = null;
 let store = null;
+let cookieStore = null;
+let innerTube = null;
 const downloader = new DownloadManager();
+
+function activeCookiesFile() {
+  if (!cookieStore || !store?.getState().settings.useAccountCookies) return null;
+  return cookieStore.getRuntimeCookiesFile();
+}
+
+function notifyAccountChanged() {
+  if (mainWindow && !mainWindow.isDestroyed() && cookieStore) {
+    mainWindow.webContents.send('account:changed', cookieStore.getAccountState());
+  }
+}
+
+function isAllowedAuthNav(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'youtube.com' || h.endsWith('.youtube.com')
+      || h === 'google.com' || h.endsWith('.google.com')
+      || h.endsWith('.googleapis.com') || h.endsWith('.gstatic.com')
+      || h === 'accounts.youtube.com';
+  } catch {
+    return false;
+  }
+}
+
+function mapElectronCookies(cookies) {
+  return (cookies || []).map((c) => ({
+    domain: String(c.domain || '.youtube.com'),
+    includeSubdomains: Boolean(String(c.domain || '').startsWith('.')),
+    path: String(c.path || '/'),
+    secure: c.secure !== false,
+    expires: Math.max(0, Math.floor(Number(c.expirationDate) || 0)),
+    name: String(c.name || ''),
+    value: String(c.value || ''),
+  }));
+}
+
+async function openSignInWindow() {
+  if (authWindow && !authWindow.isDestroyed()) {
+    authWindow.focus();
+    return { ok: false, message: 'Sign-in window is already open.' };
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const authSession = session.fromPartition(AUTH_PARTITION);
+    const finish = async (fromAuto) => {
+      if (settled) return;
+      settled = true;
+      try {
+        const ytCookies = await authSession.cookies.get({ domain: 'youtube.com' });
+        const gCookies = await authSession.cookies.get({ domain: 'google.com' });
+        const mapped = mapElectronCookies([...ytCookies, ...gCookies]);
+        if (mapped.length > 0 && hasAuthCookieSet(mapped)) {
+          cookieStore.saveCookies(mapped, 'Built-in Sign-In');
+          const profile = await innerTube.fetchAccountProfile(store.getState().settings.region).catch(() => null);
+          if (profile) cookieStore.setProfile(profile);
+          notifyAccountChanged();
+          if (authWindow && !authWindow.isDestroyed()) authWindow.close();
+          return resolve({ ok: true, account: cookieStore.getAccountState() });
+        }
+        if (fromAuto) {
+          settled = false;
+          return;
+        }
+        resolve({ ok: false, message: 'Sign-in cancelled before YouTube session cookies were set.' });
+      } catch (err) {
+        if (fromAuto) {
+          settled = false;
+          return;
+        }
+        resolve({ ok: false, message: err.message });
+      }
+    };
+
+    authWindow = new BrowserWindow({
+      width: 540,
+      height: 700,
+      parent: mainWindow || undefined,
+      modal: false,
+      title: 'Sign in to YouTube — YT Floss',
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: AUTH_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    authWindow.webContents.setUserAgent(CHROME_UA);
+
+    authWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAllowedAuthNav(url)) {
+        authWindow.loadURL(url);
+      } else if (isSafeHttpUrl(url)) {
+        shell.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
+
+    authWindow.webContents.on('will-navigate', (event, url) => {
+      if (!isAllowedAuthNav(url)) {
+        event.preventDefault();
+      }
+    });
+
+    const maybeAutoCapture = async (url) => {
+      try {
+        const u = new URL(url);
+        if (u.hostname.endsWith('youtube.com') && !u.pathname.startsWith('/signin')) {
+          const ytCookies = await authSession.cookies.get({ domain: 'youtube.com' });
+          if (ytCookies.some((c) => c.name === 'SAPISID' || c.name === '__Secure-3PAPISID')) {
+            setTimeout(() => finish(true), 800);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    authWindow.webContents.on('did-navigate', (_e, url) => maybeAutoCapture(url));
+    authWindow.webContents.on('did-navigate-in-page', (_e, url) => maybeAutoCapture(url));
+    authWindow.on('closed', () => {
+      authWindow = null;
+      if (!settled) finish(false);
+    });
+
+    authWindow.loadURL('https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F');
+  });
+}
 
 // Loopback-only FFmpeg remux proxy for adaptive 1080p+/4K video+audio playback inside <video>
 const muxToken = crypto.randomBytes(18).toString('hex');
@@ -166,6 +305,7 @@ function wireIpc() {
       version: app.getVersion(),
       themes: THEMES,
       state,
+      account: cookieStore.getAccountState(),
       profile: store.getTopProfileSummary(),
       binaries: {
         ...getBinPaths(),
@@ -223,7 +363,7 @@ function wireIpc() {
 
   ipcMain.handle('media:feed', async (_e, category) => {
     const topTopics = store.getTopProfileSummary().topics;
-    const raw = await getFeed(category, topTopics);
+    const raw = await getFeed(category, topTopics, activeCookiesFile());
     const hideShorts = Boolean(store.getState().settings.hideShorts);
     const filtered = hideShorts ? raw.filter((v) => !v.isShort) : raw;
     return category === 'for_you' ? store.rankVideos(filtered) : filtered;
@@ -231,17 +371,141 @@ function wireIpc() {
 
   ipcMain.handle('media:search', async (_e, query, limit) => {
     store.recordSearch(query);
-    const raw = await searchVideos(query, limit);
+    const raw = await searchVideos(query, limit, activeCookiesFile());
     const hideShorts = Boolean(store.getState().settings.hideShorts);
     return hideShorts ? raw.filter((v) => !v.isShort) : raw;
   });
 
   ipcMain.handle('media:suggest', (_e, query) => fetchSearchSuggestions(query));
-  ipcMain.handle('media:channel', (_e, channelUrl) => getChannelVideos(channelUrl));
-  ipcMain.handle('media:stream', (_e, videoIdOrUrl) => getStreamInfo(videoIdOrUrl));
+  ipcMain.handle('media:channel', (_e, channelUrl) => getChannelVideos(channelUrl, 24, activeCookiesFile()));
+  ipcMain.handle('media:stream', (_e, videoIdOrUrl) => getStreamInfo(videoIdOrUrl, activeCookiesFile()));
   ipcMain.handle('media:mux-url', (_e, videoUrl, audioUrl) => registerMuxStream(videoUrl, audioUrl));
   ipcMain.handle('media:sponsor', (_e, videoId) => fetchSponsorSegments(videoId));
   ipcMain.handle('media:ryd', (_e, videoId) => fetchRydVotes(videoId));
+
+  // YouTube Account Sign-In & Sync
+  ipcMain.handle('account:signin-window', () => openSignInWindow());
+
+  ipcMain.handle('account:import-cookies-text', async (_e, raw) => {
+    try {
+      cookieStore.saveFromRawInput(raw, 'Imported Cookies');
+      const profile = await innerTube.fetchAccountProfile(store.getState().settings.region).catch(() => null);
+      if (profile) cookieStore.setProfile(profile);
+      notifyAccountChanged();
+      return { ok: true, account: cookieStore.getAccountState() };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('account:import-cookies-file', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import YouTube cookies.txt or JSON',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Cookie files', extensions: ['txt', 'json'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || !result.filePaths[0]) return { ok: false, cancelled: true };
+    try {
+      const raw = fs.readFileSync(result.filePaths[0], 'utf8');
+      cookieStore.saveFromRawInput(raw, 'Imported File');
+      const profile = await innerTube.fetchAccountProfile(store.getState().settings.region).catch(() => null);
+      if (profile) cookieStore.setProfile(profile);
+      notifyAccountChanged();
+      return { ok: true, account: cookieStore.getAccountState() };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('account:signout', async () => {
+    if (authWindow && !authWindow.isDestroyed()) authWindow.close();
+    const authSession = session.fromPartition(AUTH_PARTITION);
+    await authSession.clearStorageData().catch(() => {});
+    const account = cookieStore.clear();
+    notifyAccountChanged();
+    return { ok: true, account };
+  });
+
+  ipcMain.handle('account:refresh-profile', async () => {
+    if (!cookieStore.getAccountState().isSignedIn) return { ok: false, message: 'Not signed in.' };
+    try {
+      const profile = await innerTube.fetchAccountProfile(store.getState().settings.region);
+      if (profile) cookieStore.setProfile(profile);
+      notifyAccountChanged();
+      return { ok: true, account: cookieStore.getAccountState() };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('account:sync', async () => {
+    if (!cookieStore.getAccountState().isSignedIn) {
+      return { ok: false, message: 'Sign in first to sync your YouTube account.' };
+    }
+    const region = store.getState().settings.region || 'US';
+    try {
+      const [profile, subscriptions, watchLater, likedVideos, watchHistory, remotePlaylists] = await Promise.all([
+        innerTube.fetchAccountProfile(region).catch(() => null),
+        innerTube.fetchSubscribedChannels(region).catch(() => []),
+        innerTube.fetchPlaylistVideos('WL', region).catch(() => []),
+        innerTube.fetchPlaylistVideos('LL', region).catch(() => []),
+        innerTube.fetchWatchHistory(region).catch(() => []),
+        innerTube.fetchAccountPlaylists(region).catch(() => []),
+      ]);
+      if (profile) cookieStore.setProfile(profile);
+
+      // Fetch first few custom playlists' videos
+      const hydratedPlaylists = [];
+      for (const pl of (remotePlaylists || []).slice(0, 8)) {
+        const vids = await innerTube.fetchPlaylistVideos(pl.playlistId, region).catch(() => []);
+        hydratedPlaylists.push({ playlistId: pl.playlistId, title: pl.title, videos: vids });
+      }
+
+      const nextState = store.mergeSyncedData({
+        subscriptions,
+        watchLater,
+        likedVideos,
+        watchHistory,
+        playlists: hydratedPlaylists,
+      });
+      notifyAccountChanged();
+      return {
+        ok: true,
+        account: cookieStore.getAccountState(),
+        state: nextState,
+        counts: {
+          subscriptions: subscriptions.length,
+          watchLater: watchLater.length,
+          likedVideos: likedVideos.length,
+          watchHistory: watchHistory.length,
+          playlists: hydratedPlaylists.length,
+        },
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('account:home-feed', async () => {
+    if (!cookieStore.getAccountState().isSignedIn) {
+      throw new Error('Sign in to load your YouTube Home feed.');
+    }
+    const raw = await innerTube.fetchHomeRecommendations(store.getState().settings.region || 'US');
+    const hideShorts = Boolean(store.getState().settings.hideShorts);
+    return hideShorts ? raw.filter((v) => !v.isShort) : raw;
+  });
+
+  ipcMain.handle('account:subscriptions-feed', async () => {
+    if (!cookieStore.getAccountState().isSignedIn) {
+      throw new Error('Sign in to load your Subscriptions feed.');
+    }
+    const raw = await innerTube.fetchSubscriptionsFeed(store.getState().settings.region || 'US');
+    const hideShorts = Boolean(store.getState().settings.hideShorts);
+    return hideShorts ? raw.filter((v) => !v.isShort) : raw;
+  });
 
   ipcMain.handle('state:toggle-sub', (_e, channel) => store.toggleSubscription(channel));
   ipcMain.handle('state:toggle-watch-later', (_e, video) => store.toggleWatchLater(video));
@@ -268,6 +532,7 @@ function wireIpc() {
         downloadDir,
         audioFormat: opts.audioFormat || settings.audioFormat,
         subtitles: Boolean(opts.subtitles ?? settings.downloadSubtitles),
+        cookiesFile: activeCookiesFile(),
       },
       (record) => {
         store.upsertDownload(record);
@@ -335,7 +600,10 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    store = new AppStore(path.join(app.getPath('userData'), 'yt-floss-data.json'));
+    const dataDir = app.getPath('userData');
+    store = new AppStore(path.join(dataDir, 'yt-floss-data.json'));
+    cookieStore = new CookieStore(dataDir, safeStorage);
+    innerTube = new InnerTubeClient(cookieStore);
     wireHeaderRules();
     await startMuxProxy();
     wireIpc();

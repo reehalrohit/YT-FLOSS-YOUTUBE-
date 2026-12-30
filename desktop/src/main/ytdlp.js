@@ -136,28 +136,30 @@ function selectStreams(formats) {
   };
 }
 
-async function searchVideos(query, limit = 24) {
+async function searchVideos(query, limit = 24, cookiesFile = null) {
   const q = String(query || '').trim();
   if (!q) return [];
   const cap = Math.min(40, Math.max(5, Number(limit) || 24));
-  const raw = await runYtDlpJsonLines([
+  const args = [
     '--dump-json',
     '--flat-playlist',
     '--no-warnings',
     '--ignore-errors',
-    `ytsearch${cap}:${q}`,
-  ]);
+  ];
+  if (cookiesFile) args.push('--cookies', cookiesFile);
+  args.push(`ytsearch${cap}:${q}`);
+  const raw = await runYtDlpJsonLines(args);
   return raw.map(normalizeEntry).filter(Boolean);
 }
 
-async function getFeed(category = 'for_you', topTopics = []) {
+async function getFeed(category = 'for_you', topTopics = [], cookiesFile = null) {
   const cat = String(category || 'for_you').toLowerCase();
   if (cat === 'for_you' && Array.isArray(topTopics) && topTopics.length > 0) {
     const query = topTopics.slice(0, 2).map((t) => (typeof t === 'string' ? t : t.name)).join(' ');
     if (query) {
       const [personalized, trending] = await Promise.all([
-        searchVideos(query, 12).catch(() => []),
-        searchVideos(FEED_QUERIES.trending, 12).catch(() => []),
+        searchVideos(query, 12, cookiesFile).catch(() => []),
+        searchVideos(FEED_QUERIES.trending, 12, cookiesFile).catch(() => []),
       ]);
       const seen = new Set();
       return [...personalized, ...trending].filter((v) => {
@@ -168,34 +170,38 @@ async function getFeed(category = 'for_you', topTopics = []) {
     }
   }
   const q = FEED_QUERIES[cat] || FEED_QUERIES.trending;
-  return searchVideos(q, 24);
+  return searchVideos(q, 24, cookiesFile);
 }
 
-async function getChannelVideos(channelUrl, limit = 24) {
+async function getChannelVideos(channelUrl, limit = 24, cookiesFile = null) {
   const url = String(channelUrl || '').trim();
   if (!url) return [];
   const target = url.endsWith('/videos') ? url : `${url.replace(/\/+$/, '')}/videos`;
-  const raw = await runYtDlpJsonLines([
+  const args = [
     '--dump-json',
     '--flat-playlist',
     '--playlist-end', String(Math.min(40, limit)),
     '--no-warnings',
     '--ignore-errors',
-    target,
-  ]);
+  ];
+  if (cookiesFile) args.push('--cookies', cookiesFile);
+  args.push(target);
+  const raw = await runYtDlpJsonLines(args);
   return raw.map(normalizeEntry).filter(Boolean);
 }
 
-async function getStreamInfo(videoIdOrUrl) {
+async function getStreamInfo(videoIdOrUrl, cookiesFile = null) {
   const id = extractVideoId(videoIdOrUrl);
   const url = id ? `https://www.youtube.com/watch?v=${id}` : String(videoIdOrUrl || '').trim();
   if (!url) throw new Error('Invalid video URL or ID');
-  const results = await runYtDlpJsonLines([
+  const args = [
     '-J',
     '--no-playlist',
     '--no-warnings',
-    url,
-  ], 45000);
+  ];
+  if (cookiesFile) args.push('--cookies', cookiesFile);
+  args.push(url);
+  const results = await runYtDlpJsonLines(args, 45000);
   const info = results[0];
   if (!info) throw new Error('No video metadata returned by yt-dlp');
 
@@ -248,6 +254,9 @@ class DownloadManager {
       '--concurrent-fragments', '4',
       '-o', outTemplate,
     ];
+    if (opts.cookiesFile) {
+      args.push('--cookies', opts.cookiesFile);
+    }
     if (ffmpegDir) {
       args.push('--ffmpeg-location', ffmpegDir);
     }

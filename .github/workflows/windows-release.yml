@@ -4,16 +4,17 @@ on:
   push:
     tags:
       - 'v*'
+      - 'desktop-v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to attach Windows builds to (e.g. v0.3.25)'
+        description: 'Release tag to attach Windows builds to (e.g. desktop-v0.3.26 or v0.3.25)'
         required: true
-        default: 'v0.3.25'
+        default: 'desktop-v0.3.26'
   workflow_call:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.25)'
+        description: 'Release tag (e.g. desktop-v0.3.26)'
         required: true
         type: string
 
@@ -39,10 +40,12 @@ jobs:
           } else {
             $tag = "${{ github.ref_name }}"
           }
-          $ver = $tag -replace '^v', ''
+          $ver = $tag -replace '^desktop-v', '' -replace '^v', ''
+          $desktopOnly = ($tag -like 'desktop-*').ToString().ToLower()
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$ver" >> $env:GITHUB_OUTPUT
-          Write-Host "Building YT Floss Windows Desktop $tag ($ver)"
+          "desktop_only=$desktopOnly" >> $env:GITHUB_OUTPUT
+          Write-Host "Building YT Floss Windows Desktop $tag ($ver) desktop_only=$desktopOnly"
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -127,22 +130,35 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          DESKTOP_ONLY: ${{ steps.version.outputs.desktop_only }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $ready = $false
-          for ($i = 0; $i -lt 40; $i++) {
+          if ($env:DESKTOP_ONLY -eq "true") {
             gh release view $env:TAG 2>$null | Out-Null
-            if ($LASTEXITCODE -eq 0) {
-              $ready = $true
-              break
+            if ($LASTEXITCODE -eq 0) { $ready = $true }
+          } else {
+            for ($i = 0; $i -lt 40; $i++) {
+              gh release view $env:TAG 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) {
+                $ready = $true
+                break
+              }
+              Write-Host "Waiting for GitHub Release $env:TAG to be created by Android release workflow... ($($i + 1)/40)"
+              Start-Sleep -Seconds 15
             }
-            Write-Host "Waiting for GitHub Release $env:TAG to be created by Android release workflow... ($($i + 1)/40)"
-            Start-Sleep -Seconds 15
           }
           if (-not $ready) {
-            Write-Host "Creating GitHub Release $env:TAG for Windows assets..."
-            gh release create $env:TAG --title "YT Floss $env:TAG" --notes "### Windows Desktop`n- Includes NSIS installer and portable x64 .exe with bundled yt-dlp.exe and ffmpeg.exe`n- Compare SHA-256 hashes with windows-checksums.txt"
+            Write-Host "Creating GitHub Release $env:TAG for Windows Desktop..."
+            $notes = @'
+          ### YT Floss Desktop for Windows (x64)
+          - Added YouTube/Google Account Sign-In (built-in sign-in window + import `cookies.txt` / JSON / Cookie header)
+          - Local DPAPI-encrypted cookie store with account profile, sync (Subscriptions, Watch Later, Liked Videos, Watch History, Playlists), personalized Home/Sub feeds, and optional `yt-dlp --cookies` support
+          - Includes NSIS installer (`Setup`) and standalone `Portable` `.exe` with bundled `yt-dlp.exe` and `ffmpeg.exe`
+          - Verify integrity with `windows-checksums.txt`
+          '@
+            gh release create $env:TAG --title "YT Floss Desktop $env:TAG" --notes $notes
           }
           $files = Get-ChildItem -Path "windows-assets" -File | ForEach-Object { $_.FullName }
           gh release upload $env:TAG @files --clobber
