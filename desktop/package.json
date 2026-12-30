@@ -1,0 +1,78 @@
+{
+  "name": "yt-floss-desktop",
+  "productName": "YT Floss",
+  "version": "0.3.25",
+  "description": "Open-source Flow-inspired YouTube desktop client powered by yt-dlp & FFmpeg",
+  "license": "GPL-3.0-only",
+  "author": "YT Floss Contributors",
+  "homepage": "https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/desktop.test.js",
+    "dist:win": "electron-builder --win nsis portable --x64",
+    "dist:win:nsis": "electron-builder --win nsis --x64",
+    "dist:win:portable": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.ytfloss.desktop",
+    "productName": "YT Floss",
+    "copyright": "Copyright © 2026 YT Floss Contributors (GPL-3.0)",
+    "forceCodeSigning": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "YT-Floss-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "YT Floss",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "artifactName": "YT-Floss-Setup-v${version}-x64.exe"
+    },
+    "portable": {
+      "artifactName": "YT-Floss-Portable-v${version}-x64.exe"
+    }
+  }
+}

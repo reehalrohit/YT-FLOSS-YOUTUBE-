@@ -13,6 +13,15 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.25",
+            title = "Windows Desktop Release",
+            highlights = listOf(
+                "Launched YT Floss Desktop for Windows (x64) with NSIS installer and portable .exe",
+                "Bundled yt-dlp and FFmpeg for out-of-the-box streaming (up to 4K via adaptive mux proxy) and video/audio downloads",
+                "Added Flow-inspired desktop UI with mini-player, SponsorBlock auto-skip, Return YouTube Dislike, chapters, playlists, and on-device Taste Profile",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.24",
             title = "Play Protect Compatibility Cleanup",
             highlights = listOf(

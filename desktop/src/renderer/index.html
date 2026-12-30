@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src https: http://127.0.0.1:* blob:; connect-src 'self' https:; object-src 'none'; base-uri 'none';">
+  <title>YT Floss</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+      <div class="brand-row">
+        <button id="toggleSidebarBtn" class="icon-btn" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="brand">
+          <img src="../../assets/icon.png" alt="YT Floss" width="26" height="26" class="brand-icon">
+          <span class="brand-name">YT Floss</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="home" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>For You</span>
+        </button>
+        <button class="nav-item" data-view="search" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <span>Search</span>
+        </button>
+        <button class="nav-item" data-view="subscriptions" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M7 4h10M10 11l5 2.5L10 16z"/></svg>
+          <span>Subscriptions</span>
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button class="nav-item" data-view="playlists" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h12M4 11h12M4 16h8M17 12v6l4-3z"/></svg>
+          <span>Playlists</span>
+        </button>
+        <button class="nav-item" data-view="watch_later" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Watch Later</span>
+        </button>
+        <button class="nav-item" data-view="history" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+          <span>History</span>
+        </button>
+        <button class="nav-item" data-view="downloads" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+          <span>Downloads</span>
+          <span id="dlBadge" class="nav-badge hidden">0</span>
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button class="nav-item" data-view="profile" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l2.2 5.2L19.5 10l-4.2 3.7 1.3 5.5L12 16.3 7.4 19.2l1.3-5.5L4.5 10l5.3-1.8z"/></svg>
+          <span>Taste Profile</span>
+        </button>
+        <button class="nav-item" data-view="settings" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01A1.65 1.65 0 0 0 9 3.09V3a2 2 0 1 1 4 0v.09c0 .67.39 1.28 1 1.51.6.24 1.3.1 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06c-.43.52-.57 1.22-.33 1.82.23.61.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.67 0-1.28.39-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <form id="searchForm" class="search-wrap" role="search">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="searchInput" type="search" placeholder="Search YouTube or paste a video URL..." autocomplete="off" aria-label="Search YouTube">
+            <button type="submit" class="search-submit" title="Search">Go</button>
+          </div>
+          <div id="suggestDropdown" class="suggest-dropdown hidden" role="listbox" aria-label="Search suggestions"></div>
+        </form>
+        <div class="topbar-actions">
+          <button id="openDownloadsTopBtn" class="pill-btn subtle" type="button" title="Downloads">Downloads</button>
+          <button id="openThemeQuickBtn" class="icon-btn" type="button" title="Themes & Settings" aria-label="Themes and settings">
+            <span id="themeSwatchDot" class="theme-dot"></span>
+          </button>
+        </div>
+      </header>
+
+      <main id="contentArea" class="content-area">
+        <!-- Home / Grid View -->
+        <section id="feedView" class="view">
+          <div id="categoryBar" class="chip-bar" role="tablist" aria-label="Feed categories"></div>
+          <div id="sectionHeader" class="section-header hidden"></div>
+          <div id="feedStatus" class="status-banner hidden"></div>
+          <div id="videoGrid" class="video-grid"></div>
+        </section>
+
+        <!-- Player View -->
+        <section id="playerView" class="view hidden">
+          <div class="player-layout">
+            <div class="player-primary">
+              <div id="playerStage" class="player-stage">
+                <div id="videoSlot" class="video-slot">
+                  <video id="videoEl" playsinline preload="auto"></video>
+                </div>
+                <div id="audioPoster" class="audio-poster hidden">
+                  <img id="audioPosterImg" alt="" class="audio-poster-img">
+                  <div class="audio-poster-label">Audio Only Mode</div>
+                </div>
+                <div id="playerLoading" class="player-loading hidden">
+                  <div class="spinner"></div>
+                  <span id="playerLoadingText">Resolving stream with yt-dlp...</span>
+                </div>
+                <div id="sponsorToast" class="sponsor-toast hidden">
+                  <span id="sponsorToastText">Skipped sponsor segment</span>
+                  <button id="sponsorUndoBtn" type="button" class="toast-action">Undo</button>
+                </div>
+                <div id="playerControls" class="player-controls">
+                  <div id="scrubContainer" class="scrub-container">
+                    <div id="scrubTrack" class="scrub-track">
+                      <div id="scrubBuffered" class="scrub-buffered"></div>
+                      <div id="sponsorMarkers" class="sponsor-markers"></div>
+                      <div id="scrubPlayed" class="scrub-played"></div>
+                      <div id="scrubThumb" class="scrub-thumb"></div>
+                    </div>
+                  </div>
+                  <div class="controls-row">
+                    <div class="controls-left">
+                      <button id="btnPlayPause" class="ctrl-btn" type="button" title="Play / Pause (Space)">▶</button>
+                      <button id="btnBack10" class="ctrl-btn" type="button" title="Back 10s (J)">-10</button>
+                      <button id="btnFwd10" class="ctrl-btn" type="button" title="Forward 10s (L)">+10</button>
+                      <button id="btnMute" class="ctrl-btn" type="button" title="Mute (M)">🔊</button>
+                      <input id="volumeSlider" type="range" min="0" max="1" step="0.05" value="1" class="vol-slider" aria-label="Volume">
+                      <span id="timeDisplay" class="time-display">0:00 / 0:00</span>
+                    </div>
+                    <div class="controls-right">
+                      <select id="qualitySelect" class="ctrl-select" aria-label="Video quality" title="Video quality"></select>
+                      <select id="speedSelect" class="ctrl-select" aria-label="Playback speed" title="Playback speed">
+                        <option value="0.5">0.5x</option>
+                        <option value="0.75">0.75x</option>
+                        <option value="1" selected>1x</option>
+                        <option value="1.25">1.25x</option>
+                        <option value="1.5">1.5x</option>
+                        <option value="1.75">1.75x</option>
+                        <option value="2">2x</option>
+                      </select>
+                      <button id="btnAudioMode" class="ctrl-btn" type="button" title="Audio Only Mode">♪</button>
+                      <button id="btnPip" class="ctrl-btn" type="button" title="Picture-in-Picture">PiP</button>
+                      <button id="btnMinimize" class="ctrl-btn" type="button" title="Minimize to Mini-Player">▁</button>
+                      <button id="btnFullscreen" class="ctrl-btn" type="button" title="Fullscreen (F)">⛶</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="playerMeta" class="player-meta">
+                <h1 id="playerTitle" class="player-title"></h1>
+                <div id="playerStats" class="player-stats"></div>
+                <div class="channel-action-row">
+                  <div class="channel-info">
+                    <div id="playerAvatar" class="avatar-circle">Y</div>
+                    <div>
+                      <button id="playerChannelBtn" type="button" class="channel-name-btn"></button>
+                      <div id="playerSubs" class="muted-small"></div>
+                    </div>
+                    <button id="btnSubscribe" type="button" class="pill-btn primary">Subscribe</button>
+                  </div>
+                  <div class="action-pills">
+                    <button id="btnLike" type="button" class="pill-btn">👍 <span id="likeLabel">Like</span></button>
+                    <span id="dislikePill" class="pill-static hidden">👎 <span id="dislikeLabel"></span></span>
+                    <button id="btnWatchLater" type="button" class="pill-btn">Save</button>
+                    <button id="btnPlaylist" type="button" class="pill-btn">+ Playlist</button>
+                    <button id="btnLoop" type="button" class="pill-btn">Loop</button>
+                    <button id="btnDownload" type="button" class="pill-btn primary-soft">Download</button>
+                    <button id="btnOpenBrowser" type="button" class="pill-btn">Browser</button>
+                    <button id="btnCopyUrl" type="button" class="pill-btn">Copy</button>
+                  </div>
+                </div>
+
+                <div id="chapterStrip" class="chip-bar chapter-strip hidden"></div>
+                <div id="descriptionCard" class="desc-card hidden">
+                  <p id="descriptionText"></p>
+                  <button id="descToggleBtn" type="button" class="text-btn">Show more</button>
+                </div>
+              </div>
+            </div>
+
+            <aside class="player-side">
+              <div class="side-heading">Up Next</div>
+              <div id="relatedList" class="related-list"></div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- Library / Subscriptions / Playlists / History / Downloads / Profile / Settings Views -->
+        <section id="panelView" class="view hidden"></section>
+      </main>
+
+      <!-- Persistent Mini-Player -->
+      <div id="miniPlayer" class="mini-player hidden" aria-label="Mini player">
+        <div id="miniProgress" class="mini-progress-bar"></div>
+        <div class="mini-left">
+          <div id="miniVideoSlot" class="mini-video-slot"></div>
+          <div class="mini-meta">
+            <div id="miniTitle" class="mini-title"></div>
+            <div id="miniChannel" class="mini-channel"></div>
+          </div>
+        </div>
+        <div class="mini-controls">
+          <span id="miniTime" class="muted-small">0:00</span>
+          <button id="miniPlayPause" class="ctrl-btn" type="button" title="Play/Pause">▶</button>
+          <button id="miniExpand" class="ctrl-btn" type="button" title="Back to player">⤢</button>
+          <button id="miniClose" class="ctrl-btn" type="button" title="Close mini-player">✕</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Download Dialog -->
+  <dialog id="downloadDialog" closedby="any" aria-labelledby="dlDialogTitle">
+    <h1 id="dlDialogTitle" class="dialog-title">Download Media</h1>
+    <div id="dlDialogVideoName" class="muted-small dialog-sub"></div>
+    <div class="dialog-field">
+      <label class="field-label">Mode</label>
+      <div class="segmented">
+        <button type="button" class="seg-btn active" data-dl-mode="video">Video (MP4)</button>
+        <button type="button" class="seg-btn" data-dl-mode="audio">Audio Only</button>
+      </div>
+    </div>
+    <div id="dlVideoQualityWrap" class="dialog-field">
+      <label for="dlQualitySelect" class="field-label">Quality</label>
+      <select id="dlQualitySelect" class="input-select">
+        <option value="best">Best Available</option>
+        <option value="2160">2160p (4K)</option>
+        <option value="1440">1440p (2K)</option>
+        <option value="1080">1080p Full HD</option>
+        <option value="720" selected>720p HD</option>
+        <option value="480">480p</option>
+        <option value="360">360p</option>
+      </select>
+    </div>
+    <div id="dlAudioFormatWrap" class="dialog-field hidden">
+      <label for="dlAudioSelect" class="field-label">Audio Format</label>
+      <select id="dlAudioSelect" class="input-select">
+        <option value="mp3">MP3 (Compatible)</option>
+        <option value="m4a">M4A (AAC)</option>
+        <option value="opus">Opus (Small & Crisp)</option>
+      </select>
+    </div>
+    <label class="check-row">
+      <input id="dlSubsCheck" type="checkbox">
+      <span>Download English auto-subtitles (.srt)</span>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" id="dlCancelBtn" class="pill-btn">Cancel</button>
+      <button type="button" id="dlConfirmBtn" class="pill-btn primary">Start Download</button>
+    </div>
+  </dialog>
+
+  <!-- Playlist Dialog -->
+  <dialog id="playlistDialog" closedby="any" aria-labelledby="plDialogTitle">
+    <h1 id="plDialogTitle" class="dialog-title">Save to Playlist</h1>
+    <div id="plDialogList" class="pl-dialog-list"></div>
+    <form id="plQuickCreateForm" class="pl-create-row">
+      <input id="plNewNameInput" type="text" placeholder="New playlist name..." class="input-text">
+      <button type="submit" class="pill-btn primary">Create</button>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" id="plCloseBtn" class="pill-btn">Done</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

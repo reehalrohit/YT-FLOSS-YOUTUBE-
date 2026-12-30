@@ -13,3 +13,6 @@ captures/
 *.apk
 *.aab
 .kotlin/
+desktop/node_modules/
+desktop/dist/
+desktop/bin/

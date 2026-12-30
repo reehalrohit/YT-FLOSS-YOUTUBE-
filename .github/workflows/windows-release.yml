@@ -1,0 +1,149 @@
+name: Release Windows Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach Windows builds to (e.g. v0.3.25)'
+        required: true
+        default: 'v0.3.25'
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.3.25)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.event.inputs.tag || github.ref }}
+
+      - name: Determine version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_call") {
+            $tag = "${{ inputs.tag }}"
+          } elseif ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          $ver = $tag -replace '^v', ''
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Building YT Floss Windows Desktop $tag ($ver)"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install desktop dependencies & run unit tests
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+
+      - name: Set desktop package version to match release tag
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $pkgPath = "package.json"
+          $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+          $pkg.version = "${{ steps.version.outputs.version }}"
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content $pkgPath -Encoding UTF8
+
+      - name: Bundle latest yt-dlp.exe and ffmpeg.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "desktop/bin" | Out-Null
+
+          Write-Host "Downloading yt-dlp.exe..."
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "desktop/bin/yt-dlp.exe"
+          if ((Get-Item "desktop/bin/yt-dlp.exe").Length -lt 5MB) {
+            throw "yt-dlp.exe looks unexpectedly small!"
+          }
+
+          Write-Host "Downloading portable FFmpeg (win64 GPL)..."
+          $ffZip = "$env:RUNNER_TEMP\ffmpeg-win64.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $ffZip
+          $ffExtract = "$env:RUNNER_TEMP\ffmpeg-extract"
+          Expand-Archive -Path $ffZip -DestinationPath $ffExtract -Force
+          $ffExe = Get-ChildItem -Path $ffExtract -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+          if (-not $ffExe) {
+            throw "ffmpeg.exe not found inside FFmpeg archive!"
+          }
+          Copy-Item -Path $ffExe.FullName -Destination "desktop/bin/ffmpeg.exe" -Force
+          Remove-Item -Path $ffZip, $ffExtract -Recurse -Force -ErrorAction SilentlyContinue
+
+          Get-ChildItem "desktop/bin" | Format-Table Name, Length
+
+      - name: Build Windows NSIS Installer & Portable EXE
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --x64
+
+      - name: Generate SHA-256 checksums for Windows builds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outDir = "windows-assets"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $exes = Get-ChildItem -Path "desktop/dist" -Filter "*.exe" | Where-Object { $_.Name -like "YT-Floss-*" }
+          if ($exes.Count -lt 2) {
+            Get-ChildItem -Path "desktop/dist" | Format-Table Name, Length
+            throw "Expected both Setup and Portable EXEs, found $($exes.Count)"
+          }
+          $checksumLines = @()
+          foreach ($exe in $exes) {
+            Copy-Item -Path $exe.FullName -Destination "$outDir/$($exe.Name)" -Force
+            $hash = (Get-FileHash -Path "$outDir/$($exe.Name)" -Algorithm SHA256).Hash.ToLower()
+            $checksumLines += "$hash  $($exe.Name)"
+          }
+          $checksumLines | Set-Content -Path "$outDir/windows-checksums.txt" -Encoding ASCII
+          Get-Content "$outDir/windows-checksums.txt"
+          Get-ChildItem $outDir | Format-Table Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yt-floss-windows-x64
+          path: windows-assets/*
+
+      - name: Attach Windows builds to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ready = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            gh release view $env:TAG 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+              $ready = $true
+              break
+            }
+            Write-Host "Waiting for GitHub Release $env:TAG to be created by Android release workflow... ($($i + 1)/40)"
+            Start-Sleep -Seconds 15
+          }
+          if (-not $ready) {
+            Write-Host "Creating GitHub Release $env:TAG for Windows assets..."
+            gh release create $env:TAG --title "YT Floss $env:TAG" --notes "### Windows Desktop`n- Includes NSIS installer and portable x64 .exe with bundled yt-dlp.exe and ffmpeg.exe`n- Compare SHA-256 hashes with windows-checksums.txt"
+          }
+          $files = Get-ChildItem -Path "windows-assets" -File | ForEach-Object { $_.FullName }
+          gh release upload $env:TAG @files --clobber
+          Write-Host "Uploaded Windows desktop assets to $env:TAG!"
