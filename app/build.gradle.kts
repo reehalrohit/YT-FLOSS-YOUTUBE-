@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.ytfloss"
         minSdk = 29
         targetSdk = 37
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 30
-        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.3.25"
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 31
+        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v") ?: "0.3.26"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -27,6 +27,10 @@ android {
 
         buildConfigField("String", "NEWPIPE_VERSION", "\"${libs.versions.newpipeExtractor.get()}\"")
         buildConfigField("String", "YOUTUBEDL_VERSION", "\"${libs.versions.youtubedlAndroid.get()}\"")
+    }
+
+    androidResources {
+        localeFilters += listOf("en")
     }
 
     dependenciesInfo {
@@ -91,6 +95,9 @@ android {
     }
 
     packaging {
+        dex {
+            useLegacyPackaging = true
+        }
         jniLibs {
             useLegacyPackaging = true
         }
@@ -101,6 +108,11 @@ android {
                 "META-INF/INDEX.LIST",
                 "META-INF/*.version",
                 "META-INF/jsoup/LICENSE",
+                "META-INF/androidx/**",
+                "META-INF/com/android/build/gradle/app-metadata.properties",
+                "google/protobuf/*.proto",
+                "DebugProbesKt.bin",
+                "org/mozilla/javascript/resources/Messages_*.properties",
             )
         }
     }

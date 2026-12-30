@@ -13,6 +13,15 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.26",
+            title = "Android APK Size Optimization",
+            highlights = listOf(
+                "Enabled DEX compression in APKs (cuts ~5.5 MB download size with zero feature loss)",
+                "Tightened R8/ProGuard rules to strip unused non-YouTube extractors, redundant libraries, and unused locales/metadata",
+                "Trimmed compile-time static archives, headers, docs, and Python test modules from bundled native ZIPs while keeping every runtime .so intact",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.25",
             title = "Windows Desktop Release",
             highlights = listOf(
