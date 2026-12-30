@@ -272,3 +272,73 @@ test('renderer adheres to CSP and avoids innerHTML sinks', () => {
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'icon.ico')));
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'icon.png')));
 });
+
+test('resolveWithFallback honors auto, newpipe, and ytdlp engine modes', async () => {
+  const { resolveWithFallback } = require('../src/main/newpipe');
+  const npOk = { directVideoUrl: 'https://cdn/np.mp4', resolvedBy: 'newpipe' };
+  const ytOk = { directVideoUrl: 'https://cdn/yt.mp4', resolvedBy: 'ytdlp' };
+
+  // auto prefers NewPipe when playable
+  const autoNp = await resolveWithFallback('auto', async () => npOk, async () => { throw new Error('should not call'); });
+  assert.equal(autoNp.resolvedBy, 'newpipe');
+
+  // auto falls back to yt-dlp when NewPipe throws
+  const autoFb = await resolveWithFallback('auto', async () => { throw new Error('np down'); }, async () => ytOk);
+  assert.equal(autoFb.resolvedBy, 'ytdlp');
+
+  // auto falls back to yt-dlp when NewPipe returns non-playable info
+  const autoEmpty = await resolveWithFallback('auto', async () => ({ qualities: [] }), async () => ytOk);
+  assert.equal(autoEmpty.resolvedBy, 'ytdlp');
+
+  // newpipe mode surfaces real error without calling yt-dlp
+  let ytCalled = false;
+  await assert.rejects(
+    () => resolveWithFallback('newpipe', async () => { throw new Error('np boom'); }, async () => { ytCalled = true; return ytOk; }),
+    /np boom/,
+  );
+  assert.equal(ytCalled, false);
+
+  // ytdlp mode prefers yt-dlp and falls back to NewPipe if yt-dlp fails
+  const ytFirst = await resolveWithFallback('ytdlp', async () => { throw new Error('should not call'); }, async () => ytOk);
+  assert.equal(ytFirst.resolvedBy, 'ytdlp');
+  const ytFb = await resolveWithFallback('ytdlp', async () => npOk, async () => { throw new Error('yt fail'); });
+  assert.equal(ytFb.resolvedBy, 'newpipe');
+});
+
+test('NewPipeClient handles NDJSON responses and defaults streamEngine to auto', async () => {
+  const { NewPipeClient } = require('../src/main/newpipe');
+  const client = new NewPipeClient();
+
+  const resolved = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), 1000);
+    client.pending.set('np_1', { resolve, reject, timer });
+    client._handleLine('not json debug line');
+    client._handleLine(JSON.stringify({ id: 'np_1', ok: true, data: { version: 'v0.26.5' } }));
+  });
+  assert.equal(resolved.version, 'v0.26.5');
+  assert.equal(client.pending.size, 0);
+
+  await assert.rejects(
+    () => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timeout')), 1000);
+      client.pending.set('np_2', { resolve, reject, timer });
+      client._handleLine(JSON.stringify({ id: 'np_2', ok: false, error: 'rate limited' }));
+    }),
+    /rate limited/,
+  );
+
+  const tmpFile = path.join(os.tmpdir(), `yt-floss-engine-${Date.now()}.json`);
+  try {
+    const store = new AppStore(tmpFile);
+    assert.equal(store.getState().settings.streamEngine, 'auto');
+    store.updateSettings({ streamEngine: 'newpipe' });
+    assert.equal(store.getState().settings.streamEngine, 'newpipe');
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'newpipe-bridge', 'settings.gradle.kts')));
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'newpipe-bridge', 'build.gradle.kts')));
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'newpipe-bridge', 'src', 'main', 'java', 'io', 'github', 'ytfloss', 'bridge', 'NewPipeBridge.java')));
+});
+

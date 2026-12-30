@@ -11,7 +11,8 @@ const { THEMES, getThemeById } = require('./themes');
 const { AppStore } = require('./store');
 const { CookieStore, hasAuthCookieSet } = require('./cookieStore');
 const { InnerTubeClient } = require('./innerTube');
-const { getBinPaths, getYtDlpVersion, checkFfmpegAvailable, updateYtDlp } = require('./binManager');
+const { getBinPaths, getYtDlpVersion, checkFfmpegAvailable, checkJavaAvailable, updateYtDlp } = require('./binManager');
+const { NewPipeClient, resolveWithFallback } = require('./newpipe');
 const { searchVideos, getFeed, getChannelVideos, getStreamInfo, DownloadManager } = require('./ytdlp');
 const { fetchSponsorSegments, fetchRydVotes, fetchSearchSuggestions, checkForUpdates } = require('./communityApis');
 const { isSafeHttpUrl } = require('./formatters');
@@ -24,11 +25,17 @@ let authWindow = null;
 let store = null;
 let cookieStore = null;
 let innerTube = null;
+const newPipeClient = new NewPipeClient();
 const downloader = new DownloadManager();
 
 function activeCookiesFile() {
   if (!cookieStore || !store?.getState().settings.useAccountCookies) return null;
   return cookieStore.getRuntimeCookiesFile();
+}
+
+function activeCookieHeader(url = 'https://www.youtube.com/') {
+  if (!cookieStore || !store?.getState().settings.useAccountCookies) return '';
+  return cookieStore.getCookieHeader(url) || '';
 }
 
 function notifyAccountChanged() {
@@ -300,7 +307,12 @@ function wireHeaderRules() {
 function wireIpc() {
   ipcMain.handle('app:bootstrap', async () => {
     const state = store.getState();
-    const [ytdlpVersion, ffmpegInfo] = await Promise.all([getYtDlpVersion(), checkFfmpegAvailable()]);
+    const [ytdlpVersion, ffmpegInfo, javaInfo, npPing] = await Promise.all([
+      getYtDlpVersion(),
+      checkFfmpegAvailable(),
+      checkJavaAvailable(),
+      newPipeClient.ping(),
+    ]);
     return {
       version: app.getVersion(),
       themes: THEMES,
@@ -311,6 +323,8 @@ function wireIpc() {
         ...getBinPaths(),
         ytdlpVersion,
         ffmpegInfo,
+        javaInfo,
+        newpipeVersion: npPing?.version || null,
       },
     };
   });
@@ -362,23 +376,82 @@ function wireIpc() {
   });
 
   ipcMain.handle('media:feed', async (_e, category) => {
+    const settings = store.getState().settings;
+    const region = settings.region || 'US';
+    const engine = settings.streamEngine || 'auto';
     const topTopics = store.getTopProfileSummary().topics;
-    const raw = await getFeed(category, topTopics, activeCookiesFile());
-    const hideShorts = Boolean(store.getState().settings.hideShorts);
+    let raw;
+    if (engine === 'newpipe' || engine === 'auto') {
+      raw = await newPipeClient.getFeed(category, region, activeCookieHeader()).catch(async (err) => {
+        if (engine === 'newpipe') throw err;
+        return getFeed(category, topTopics, activeCookiesFile());
+      });
+    } else {
+      raw = await getFeed(category, topTopics, activeCookiesFile());
+    }
+    const hideShorts = Boolean(settings.hideShorts);
     const filtered = hideShorts ? raw.filter((v) => !v.isShort) : raw;
     return category === 'for_you' ? store.rankVideos(filtered) : filtered;
   });
 
   ipcMain.handle('media:search', async (_e, query, limit) => {
     store.recordSearch(query);
-    const raw = await searchVideos(query, limit, activeCookiesFile());
-    const hideShorts = Boolean(store.getState().settings.hideShorts);
+    const settings = store.getState().settings;
+    const region = settings.region || 'US';
+    const engine = settings.streamEngine || 'auto';
+    let raw;
+    if (engine === 'newpipe' || engine === 'auto') {
+      raw = await newPipeClient.searchVideos(query, limit || 24, region, activeCookieHeader()).catch(async (err) => {
+        if (engine === 'newpipe') throw err;
+        return searchVideos(query, limit, activeCookiesFile());
+      });
+    } else {
+      raw = await searchVideos(query, limit, activeCookiesFile());
+    }
+    const hideShorts = Boolean(settings.hideShorts);
     return hideShorts ? raw.filter((v) => !v.isShort) : raw;
   });
 
-  ipcMain.handle('media:suggest', (_e, query) => fetchSearchSuggestions(query));
-  ipcMain.handle('media:channel', (_e, channelUrl) => getChannelVideos(channelUrl, 24, activeCookiesFile()));
-  ipcMain.handle('media:stream', (_e, videoIdOrUrl) => getStreamInfo(videoIdOrUrl, activeCookiesFile()));
+  ipcMain.handle('media:suggest', async (_e, query) => {
+    const region = store.getState().settings.region || 'US';
+    return newPipeClient.getSuggestions(query, region).catch(() => fetchSearchSuggestions(query));
+  });
+
+  ipcMain.handle('media:channel', async (_e, channelUrl) => {
+    const settings = store.getState().settings;
+    const region = settings.region || 'US';
+    const engine = settings.streamEngine || 'auto';
+    if (engine === 'newpipe' || engine === 'auto') {
+      return newPipeClient.getChannelVideos(channelUrl, 24, region, activeCookieHeader()).catch(async (err) => {
+        if (engine === 'newpipe') throw err;
+        return getChannelVideos(channelUrl, 24, activeCookiesFile());
+      });
+    }
+    return getChannelVideos(channelUrl, 24, activeCookiesFile());
+  });
+
+  ipcMain.handle('media:stream', async (_e, videoIdOrUrl, overrideEngine) => {
+    const settings = store.getState().settings;
+    const region = settings.region || 'US';
+    const engine = overrideEngine || settings.streamEngine || 'auto';
+    const url = /^[a-zA-Z0-9_-]{11}$/.test(String(videoIdOrUrl || '').trim())
+      ? `https://www.youtube.com/watch?v=${String(videoIdOrUrl).trim()}`
+      : String(videoIdOrUrl || '').trim();
+    return resolveWithFallback(
+      engine,
+      () => newPipeClient.getStreamInfo(url, region, activeCookieHeader(url)),
+      () => getStreamInfo(url, activeCookiesFile()),
+    );
+  });
+
+  ipcMain.handle('media:comments', (_e, videoIdOrUrl) => {
+    const region = store.getState().settings.region || 'US';
+    const url = /^[a-zA-Z0-9_-]{11}$/.test(String(videoIdOrUrl || '').trim())
+      ? `https://www.youtube.com/watch?v=${String(videoIdOrUrl).trim()}`
+      : String(videoIdOrUrl || '').trim();
+    return newPipeClient.getComments(url, 30, region, activeCookieHeader(url));
+  });
+
   ipcMain.handle('media:mux-url', (_e, videoUrl, audioUrl) => registerMuxStream(videoUrl, audioUrl));
   ipcMain.handle('media:sponsor', (_e, videoId) => fetchSponsorSegments(videoId));
   ipcMain.handle('media:ryd', (_e, videoId) => fetchRydVotes(videoId));
@@ -581,8 +654,19 @@ function wireIpc() {
   });
 
   ipcMain.handle('bin:status', async () => {
-    const [ytdlpVersion, ffmpegInfo] = await Promise.all([getYtDlpVersion(), checkFfmpegAvailable()]);
-    return { ...getBinPaths(), ytdlpVersion, ffmpegInfo };
+    const [ytdlpVersion, ffmpegInfo, javaInfo, npPing] = await Promise.all([
+      getYtDlpVersion(),
+      checkFfmpegAvailable(),
+      checkJavaAvailable(),
+      newPipeClient.ping(),
+    ]);
+    return {
+      ...getBinPaths(),
+      ytdlpVersion,
+      ffmpegInfo,
+      javaInfo,
+      newpipeVersion: npPing?.version || null,
+    };
   });
 
   ipcMain.handle('bin:update-ytdlp', () => updateYtDlp());
@@ -611,6 +695,7 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    newPipeClient.close();
     downloader.cancelAll();
     if (muxServer) {
       try { muxServer.close(); } catch {}

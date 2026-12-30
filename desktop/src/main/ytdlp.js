@@ -230,6 +230,7 @@ async function getStreamInfo(videoIdOrUrl, cookiesFile = null) {
     isLive: Boolean(info.is_live),
     chapters,
     ...streams,
+    resolvedBy: 'ytdlp',
   };
 }
 

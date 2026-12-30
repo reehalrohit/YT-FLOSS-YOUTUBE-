@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   downloadSubtitles: false,
   sidebarCollapsed: false,
   useAccountCookies: true,
+  streamEngine: 'auto',
 };
 
 const TOPIC_HALF_LIFE_MS = 21 * 24 * 60 * 60 * 1000;

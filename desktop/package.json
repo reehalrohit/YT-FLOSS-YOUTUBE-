@@ -1,7 +1,7 @@
 {
   "name": "yt-floss-desktop",
   "productName": "YT Floss",
-  "version": "0.3.26",
+  "version": "0.3.28",
   "description": "Open-source Flow-inspired YouTube desktop client powered by yt-dlp & FFmpeg",
   "license": "GPL-3.0-only",
   "author": "YT Floss Contributors",

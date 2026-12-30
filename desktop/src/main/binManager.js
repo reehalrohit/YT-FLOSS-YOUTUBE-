@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process');
 const IS_WIN = process.platform === 'win32';
 const YTDLP_NAME = IS_WIN ? 'yt-dlp.exe' : 'yt-dlp';
 const FFMPEG_NAME = IS_WIN ? 'ffmpeg.exe' : 'ffmpeg';
+const JAVA_NAME = IS_WIN ? 'java.exe' : 'java';
 
 function candidateBinDirs() {
   const dirs = [];
@@ -31,17 +32,40 @@ function findBinary(name) {
   return name; // fallback to system PATH
 }
 
+function findBundledRelative(relPath) {
+  for (const dir of candidateBinDirs()) {
+    const full = path.join(dir, relPath);
+    try {
+      if (fs.existsSync(full)) return full;
+    } catch {
+      // continue searching
+    }
+  }
+  return null;
+}
+
 function getBinPaths() {
   const ytdlp = findBinary(YTDLP_NAME);
   const ffmpeg = findBinary(FFMPEG_NAME);
+  const bundledJava = findBundledRelative(path.join('jre', 'bin', JAVA_NAME));
+  const javaCmd = bundledJava || JAVA_NAME;
+  const newpipeJar = findBundledRelative(path.join('newpipe', 'newpipe-bridge.jar'));
+  const newpipeLibDir = findBundledRelative(path.join('newpipe', 'lib'));
   const hasBundledYtDlp = path.isAbsolute(ytdlp);
   const hasBundledFfmpeg = path.isAbsolute(ffmpeg);
+  const hasBundledJre = Boolean(bundledJava);
+  const hasNewPipeBridge = Boolean(newpipeJar && newpipeLibDir);
   return {
     ytdlp,
     ffmpeg,
     ffmpegDir: hasBundledFfmpeg ? path.dirname(ffmpeg) : null,
     hasBundledYtDlp,
     hasBundledFfmpeg,
+    javaCmd,
+    hasBundledJre,
+    newpipeJar,
+    newpipeLibDir,
+    hasNewPipeBridge,
   };
 }
 
@@ -66,6 +90,17 @@ function checkFfmpegAvailable() {
   });
 }
 
+function checkJavaAvailable() {
+  const { javaCmd } = getBinPaths();
+  return new Promise((resolve) => {
+    execFile(javaCmd, ['-version'], { timeout: 8000, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) return resolve(null);
+      const firstLine = String(stderr || stdout || '').split(/\r?\n/)[0] || '';
+      resolve(firstLine.trim() || 'available');
+    });
+  });
+}
+
 function updateYtDlp() {
   const { ytdlp } = getBinPaths();
   return new Promise((resolve) => {
@@ -83,5 +118,6 @@ module.exports = {
   getBinPaths,
   getYtDlpVersion,
   checkFfmpegAvailable,
+  checkJavaAvailable,
   updateYtDlp,
 };

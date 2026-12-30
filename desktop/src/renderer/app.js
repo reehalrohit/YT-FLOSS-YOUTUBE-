@@ -23,7 +23,7 @@
   };
 
   const state = {
-    version: '0.3.26',
+    version: '0.3.28',
     themes: [],
     data: null,
     account: null,
@@ -576,7 +576,7 @@
     }
   }
 
-  async function openPlayer(video) {
+  async function openPlayer(video, overrideEngine = null) {
     state.currentVideo = { ...video };
     state.currentStream = null;
     state.sponsorSegments = [];
@@ -590,9 +590,12 @@
     showSection('player');
     syncMiniPlayerVisibility();
 
+    const enginePref = overrideEngine || state.data?.settings?.streamEngine || 'auto';
+    const engineHint = enginePref === 'newpipe' ? 'NewPipe' : enginePref === 'ytdlp' ? 'yt-dlp' : 'Auto (NewPipe → yt-dlp)';
+
     qs('audioPoster').classList.add('hidden');
     qs('playerLoading').classList.remove('hidden');
-    qs('playerLoadingText').textContent = 'Resolving stream with yt-dlp...';
+    qs('playerLoadingText').textContent = `Resolving stream via ${engineHint}...`;
     qs('playerTitle').textContent = video.title || 'Loading...';
     qs('playerStats').textContent = '';
     qs('playerChannelBtn').textContent = video.channelName || '';
@@ -613,7 +616,7 @@
 
     try {
       const [info, sponsor, ryd] = await Promise.all([
-        api.getStreamInfo(video.url || video.id),
+        api.getStreamInfo(video.url || video.id, overrideEngine),
         api.getSponsorSegments(video.id).catch(() => []),
         state.data.settings.showRydDislikes ? api.getRydVotes(video.id).catch(() => null) : Promise.resolve(null),
       ]);
@@ -626,6 +629,13 @@
       state.sponsorSegments = sponsor || [];
       state.rydVotes = ryd;
 
+      if (Array.isArray(info.relatedVideos) && info.relatedVideos.length > 0) {
+        const prevFeed = state.feedVideos;
+        state.feedVideos = info.relatedVideos;
+        renderRelatedList(info.id);
+        state.feedVideos = prevFeed;
+      }
+
       qs('playerTitle').textContent = info.title;
       qs('playerChannelBtn').textContent = info.channelName;
       qs('playerAvatar').textContent = (info.channelName || 'Y').slice(0, 1).toUpperCase();
@@ -633,7 +643,12 @@
       const stats = [];
       if (info.viewCount >= 0) stats.push(`${fmtCount(info.viewCount)} views`);
       if (info.uploadDate) stats.push(info.uploadDate);
+      stats.push(info.resolvedBy === 'newpipe' ? 'NewPipe' : 'yt-dlp');
       qs('playerStats').textContent = stats.join(' • ');
+      const switchBtn = qs('btnSwitchEngine');
+      if (switchBtn) {
+        switchBtn.textContent = info.resolvedBy === 'newpipe' ? 'Use yt-dlp' : 'Use NewPipe';
+      }
       qs('likeLabel').textContent = info.likeCount > 0 ? fmtCount(info.likeCount) : 'Like';
       if (ryd && ryd.dislikes >= 0) {
         qs('dislikeLabel').textContent = fmtCount(ryd.dislikes);
@@ -1031,8 +1046,19 @@
     );
     qSelect.addEventListener('change', async () => { state.data.settings = await api.updateSettings({ defaultQuality: qSelect.value }); });
 
+    const engineSelect = el('select', { class: 'input-select', style: { maxWidth: '260px' } }, [
+      el('option', { value: 'auto', selected: (s.streamEngine || 'auto') === 'auto', text: 'Auto (NewPipe → yt-dlp)' }),
+      el('option', { value: 'newpipe', selected: s.streamEngine === 'newpipe', text: 'NewPipe Extractor' }),
+      el('option', { value: 'ytdlp', selected: s.streamEngine === 'ytdlp', text: 'yt-dlp Engine' }),
+    ]);
+    engineSelect.addEventListener('change', async () => {
+      state.data.settings = await api.updateSettings({ streamEngine: engineSelect.value });
+      showToast(`Streaming source: ${engineSelect.options[engineSelect.selectedIndex].text}`);
+    });
+
     panel.appendChild(el('div', { class: 'panel-card' },
       el('h2', { text: 'Playback & Downloads' }),
+      el('div', { class: 'dialog-field' }, el('label', { class: 'field-label', text: 'Streaming Source' }), engineSelect),
       el('label', { class: 'check-row' }, sbCheck, el('span', { text: 'Auto-skip SponsorBlock segments' })),
       el('label', { class: 'check-row' }, rydCheck, el('span', { text: 'Show Return YouTube Dislike counts' })),
       el('label', { class: 'check-row' }, shortsCheck, el('span', { text: 'Hide YouTube Shorts from feeds & search' })),
@@ -1059,9 +1085,12 @@
 
     // Engine & Updates
     const b = state.binaries || {};
+    const npStatus = b.newpipeVersion
+      ? `${b.newpipeVersion} (${b.hasBundledJre ? 'bundled JRE' : 'system Java'})`
+      : (b.hasNewPipeBridge ? 'JVM unavailable' : 'not bundled');
     panel.appendChild(el('div', { class: 'panel-card' },
       el('h2', { text: `YT Floss Desktop v${state.version}` }),
-      el('div', { class: 'muted-small', style: { marginBottom: '10px' }, text: `yt-dlp: ${b.ytdlpVersion || 'not found'} (${b.hasBundledYtDlp ? 'bundled' : 'PATH'}) • FFmpeg: ${b.ffmpegInfo ? 'ready' : 'not found'} (${b.hasBundledFfmpeg ? 'bundled' : 'PATH'})` }),
+      el('div', { class: 'muted-small', style: { marginBottom: '10px' }, text: `NewPipe: ${npStatus} • yt-dlp: ${b.ytdlpVersion || 'not found'} (${b.hasBundledYtDlp ? 'bundled' : 'PATH'}) • FFmpeg: ${b.ffmpegInfo ? 'ready' : 'not found'} (${b.hasBundledFfmpeg ? 'bundled' : 'PATH'})` }),
       el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
         el('button', {
           type: 'button',
@@ -1388,6 +1417,11 @@
     });
     qs('btnDownload').addEventListener('click', () => {
       if (state.currentVideo) openDownloadDialog(state.currentVideo);
+    });
+    qs('btnSwitchEngine').addEventListener('click', () => {
+      if (!state.currentVideo) return;
+      const nextEngine = state.currentStream?.resolvedBy === 'newpipe' ? 'ytdlp' : 'newpipe';
+      openPlayer(state.currentVideo, nextEngine);
     });
     qs('btnOpenBrowser').addEventListener('click', () => {
       if (state.currentVideo?.url) api.openExternal(state.currentVideo.url);
