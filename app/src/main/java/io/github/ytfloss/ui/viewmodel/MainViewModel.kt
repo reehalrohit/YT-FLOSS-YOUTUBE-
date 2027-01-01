@@ -198,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var triedAltManifestForVideoId: String? = null
     private var lastHttpRefreshVideoId: String? = null
     private var lastCacheBypassVideoId: String? = null
+    private var lastTransientRetryVideoId: String? = null
     private var lastMuxedFallbackVideoId: String? = null
     private var scrobbledVideoId: String? = null
     private var nowPlayingSentVideoId: String? = null
@@ -510,7 +511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // 2b. Expired googlevideo URL (HTTP 403/410) → re-resolve once bypassing cache and keep position
             val httpCode = findInvalidResponseCode(error)
-            if (video != null && (httpCode == 403 || httpCode == 410) && lastHttpRefreshVideoId != video.id) {
+            if (video != null && io.github.ytfloss.data.playback.PlaybackHelpers.isExpiredStreamHttpCode(httpCode) && lastHttpRefreshVideoId != video.id) {
                 lastHttpRefreshVideoId = video.id
                 val resumePos = if (isCurrentVideoLive()) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
                 _toastMessage.value = "Refreshing expired stream link…"
@@ -521,6 +522,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     overrideEngine = details?.resolvedBy,
                     bypassCache = true,
                     overrideResumePositionMs = resumePos,
+                )
+                return
+            }
+
+            // 2c. Transient network timeout/drop or HTTP 5xx → retry current stream once at same position
+            if (video != null &&
+                !state.activeStreamUrl.isNullOrBlank() &&
+                lastTransientRetryVideoId != video.id &&
+                io.github.ytfloss.data.playback.PlaybackHelpers.isTransientNetworkError(error.errorCodeName, httpCode)
+            ) {
+                lastTransientRetryVideoId = video.id
+                val resumePos = if (isCurrentVideoLive()) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
+                _toastMessage.value = "Connection interrupted, retrying…"
+                _playerState.update { it.copy(errorMessage = null, isBuffering = true) }
+                startExoPlayback(
+                    video = video,
+                    videoOrAudioUrl = state.activeStreamUrl,
+                    pairedAudioUrl = state.activeAudioUrl,
+                    subtitle = state.activeSubtitle,
+                    isLive = isCurrentVideoLive(),
+                    seekToMs = resumePos,
+                    hlsUrlHint = details?.hlsUrl,
+                    dashUrlHint = details?.dashUrl,
                 )
                 return
             }
@@ -561,9 +585,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settings.value.streamCacheEnabled &&
                 !state.activeStreamUrl.isNullOrBlank() &&
                 lastCacheBypassVideoId != video.id &&
-                (error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-                    error.cause?.javaClass?.simpleName?.contains("Cache", ignoreCase = true) == true)
+                io.github.ytfloss.data.playback.PlaybackHelpers.isCacheRelatedError(
+                    error.errorCodeName,
+                    error.cause?.javaClass?.simpleName,
+                )
             ) {
                 lastCacheBypassVideoId = video.id
                 val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -619,17 +644,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 4. Surface a clear error (with root cause hint if generic) instead of a silent black frame
-            val baseMsg = error.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: error.errorCodeName
-            val causeHint = error.cause?.let { c ->
-                val detail = c.message?.takeIf { it.isNotBlank() }?.take(80)
-                if (detail != null) "${c.javaClass.simpleName}: $detail" else c.javaClass.simpleName
-            }
-            val msg = if (causeHint != null && baseMsg.contains("Unexpected runtime error", ignoreCase = true)) {
-                "$baseMsg ($causeHint)"
-            } else {
-                baseMsg
-            }
+            val msg = io.github.ytfloss.data.playback.PlaybackHelpers.formatPlaybackErrorMessage(
+                baseMessage = error.localizedMessage,
+                errorCodeName = error.errorCodeName,
+                causeClassName = error.cause?.javaClass?.simpleName,
+                causeMessage = error.cause?.message,
+            )
             _playerState.update {
                 it.copy(
                     isLoading = false,
@@ -1291,6 +1311,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             triedAltManifestForVideoId = null
             lastHttpRefreshVideoId = null
             lastCacheBypassVideoId = null
+            lastTransientRetryVideoId = null
             lastMuxedFallbackVideoId = null
         }
 

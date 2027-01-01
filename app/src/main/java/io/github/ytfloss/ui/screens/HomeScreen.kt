@@ -139,8 +139,8 @@ fun HomeScreen(
                         if (selectedCategory == "For You" && onOpenTasteProfile != null) {
                             item(key = "for_you_profile_bar") {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -153,14 +153,21 @@ fun HomeScreen(
                                         Text(
                                             text = "Personalized from your on-device Taste Profile",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        Text(
-                                            text = "Tune",
-                                            style = MaterialTheme.typography.labelLarge,
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(
+                                            shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primary,
-                                        )
+                                        ) {
+                                            Text(
+                                                text = "Tune",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -211,14 +218,14 @@ fun HomeScreen(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            modifier = Modifier.size(22.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(24.dp),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Filled.PlayArrow,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.background,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                     modifier = Modifier.size(15.dp),
                                                 )
                                             }

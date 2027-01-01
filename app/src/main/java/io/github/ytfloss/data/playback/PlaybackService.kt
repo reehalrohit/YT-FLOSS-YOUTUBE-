@@ -182,12 +182,18 @@ object SharedPlayerHolder {
 
                 val dataSourceFactory = OkHttpNewPipeDownloader.sharedPlaybackDataSourceFactory
 
-                ExoPlayer.Builder(appContext)
+                val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(appContext)
+                    .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+                    .setEnableDecoderFallback(true)
+                    .setAllowedVideoJoiningTimeMs(5_000L)
+
+                ExoPlayer.Builder(appContext, renderersFactory)
                     .setTrackSelector(selector)
                     .setLoadControl(loadControl)
                     .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                     .setSeekParameters(SeekParameters.CLOSEST_SYNC)
                     .setWakeMode(C.WAKE_MODE_NETWORK)
+                    .setPauseAtEndOfMediaItems(false)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -320,7 +326,9 @@ object SharedPlayerHolder {
             }
         }
 
-        return DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(primaryItem)
+        return DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(liveRetryPolicy)
+            .createMediaSource(primaryItem)
     }
 
     fun release() {
