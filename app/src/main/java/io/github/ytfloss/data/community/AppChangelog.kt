@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.28",
+            title = "Playback Reliability & Material 3 UI Polish",
+            highlights = listOf(
+                "Enabled ExoPlayer decoder fallback and smoother video joining so hardware codec hiccups recover gracefully instead of failing",
+                "Applied consistent retry policies to progressive muxed streams and added automatic one-shot transient network retry (timeouts, drops, HTTP 5xx)",
+                "Synced player playback speed cleanly per video, added crisp formatted speed pills (e.g. 1x, 1.25x, 2x), deeper overlay scrims, and subtle gesture haptics",
+                "Upgraded bottom navigation, filter chips, Taste Profile banner, active chapters, and action pills to animated Material 3 primaryContainer roles across all 42 themes",
+                "Added smooth animated feed shimmer placeholders, interpolated mini-player progress/buffer bars, LIVE badge dots, and crisp AMOLED-safe thumbnail borders",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.27",
             title = "Stream Playback Hotfix",
             highlights = listOf(

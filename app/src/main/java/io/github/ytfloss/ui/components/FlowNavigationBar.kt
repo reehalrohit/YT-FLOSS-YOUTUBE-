@@ -1,9 +1,12 @@
 package io.github.ytfloss.ui.components
 
 import android.view.LayoutInflater
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -100,7 +103,7 @@ fun FlowBottomNavigationBar(
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding(),
     ) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), thickness = 0.5.dp)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), thickness = 0.5.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -111,6 +114,26 @@ fun FlowBottomNavigationBar(
         ) {
             visibleTabs.forEach { tab ->
                 val selected = currentRoute == tab.route
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "navPillColor",
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "navIconTint",
+                )
+                val labelTint by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "navLabelTint",
+                )
+                val pillScale by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0.9f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "navPillScale",
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -122,28 +145,29 @@ fun FlowBottomNavigationBar(
                 ) {
                     Box(
                         modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = pillScale
+                                scaleY = pillScale
+                            }
                             .clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
-                                else Color.Transparent,
-                            )
+                            .background(pillColor)
                             .padding(horizontal = 18.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = if (selected) tab.iconFilled else tab.iconOutlined,
                             contentDescription = tab.label,
-                            tint = if (selected) MaterialTheme.colorScheme.onBackground
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = iconTint,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) MaterialTheme.colorScheme.onBackground
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = labelTint,
                         maxLines = 1,
                     )
                 }
@@ -367,30 +391,38 @@ fun MiniPlayerBar(
                 }
             }
 
-            // Dual-track bottom progress bar (buffered + played)
+            // Dual-track bottom progress bar (buffered + played) with smooth interpolation
             val primaryColor = MaterialTheme.colorScheme.primary
             val bufferedColor = primaryColor.copy(alpha = 0.36f)
-            val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+            val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            val animatedProgress by animateFloatAsState(
+                targetValue = progress.coerceIn(0f, 1f),
+                animationSpec = tween(durationMillis = 220),
+                label = "miniProgress",
+            )
+            val animatedBuffered by animateFloatAsState(
+                targetValue = bufferedProgress.coerceIn(0f, 1f),
+                animationSpec = tween(durationMillis = 260),
+                label = "miniBuffered",
+            )
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp),
             ) {
                 drawRect(color = trackColor, topLeft = Offset.Zero, size = size)
-                val buf = bufferedProgress.coerceIn(0f, 1f)
-                if (buf > 0f) {
+                if (animatedBuffered > 0f) {
                     drawRect(
                         color = bufferedColor,
                         topLeft = Offset.Zero,
-                        size = Size(size.width * buf, size.height),
+                        size = Size(size.width * animatedBuffered, size.height),
                     )
                 }
-                val prog = progress.coerceIn(0f, 1f)
-                if (prog > 0f) {
+                if (animatedProgress > 0f) {
                     drawRect(
                         color = primaryColor,
                         topLeft = Offset.Zero,
-                        size = Size(size.width * prog, size.height),
+                        size = Size(size.width * animatedProgress, size.height),
                     )
                 }
             }

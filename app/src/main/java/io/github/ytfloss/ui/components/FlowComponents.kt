@@ -1,5 +1,12 @@
 package io.github.ytfloss.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -102,7 +111,7 @@ fun FlowBrandTopBar(
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             )
         } else {
@@ -159,21 +168,32 @@ fun FlowFilterChipRow(
     ) {
         items(chips) { chip ->
             val selected = chip == selectedChip
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                animationSpec = tween(durationMillis = 160),
+                label = "chipBg",
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
+                animationSpec = tween(durationMillis = 160),
+                label = "chipFg",
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                },
+                animationSpec = tween(durationMillis = 160),
+                label = "chipBorder",
+            )
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                } else {
-                    Color.Transparent
-                },
+                color = bgColor,
                 modifier = Modifier
                     .border(
                         width = 1.dp,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.9f)
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                        },
+                        color = borderColor,
                         shape = RoundedCornerShape(50),
                     )
                     .clip(RoundedCornerShape(50))
@@ -188,14 +208,16 @@ fun FlowFilterChipRow(
                         Icon(
                             imageVector = Icons.Outlined.Check,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onBackground,
+                            tint = contentColor,
                             modifier = Modifier.size(15.dp),
                         )
                     }
                     Text(
                         text = chip,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = contentColor,
                         maxLines = 1,
                     )
                 }
@@ -221,14 +243,19 @@ fun VideoFeedCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    width = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(14.dp),
+                ),
         ) {
             AsyncImage(
                 model = video.thumbnailUrl,
@@ -242,14 +269,24 @@ fun VideoFeedCard(
                 else -> null
             }
             if (badgeText != null) {
-                Box(
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.82f))
+                        .background(if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.84f))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (video.isLive) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                        )
+                    }
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -380,7 +417,12 @@ fun CompactVideoRow(
                 .width(156.dp)
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    width = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(10.dp),
+                ),
         ) {
             AsyncImage(
                 model = video.thumbnailUrl,
@@ -394,14 +436,24 @@ fun CompactVideoRow(
                 else -> null
             }
             if (badgeText != null) {
-                Box(
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.82f))
+                        .background(if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.84f))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
+                    if (video.isLive) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                        )
+                    }
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -482,7 +534,12 @@ fun ContinueWatchingCard(
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    width = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(12.dp),
+                ),
         ) {
             AsyncImage(
                 model = video.thumbnailUrl,
@@ -496,7 +553,7 @@ fun ContinueWatchingCard(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(Color.Black.copy(alpha = 0.82f))
+                        .background(Color.Black.copy(alpha = 0.84f))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -586,6 +643,24 @@ fun ChannelAvatar(
 
 @Composable
 fun LoadingShimmerCard(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "feedShimmer")
+    val translate by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmerOffset",
+    )
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    val highlight = MaterialTheme.colorScheme.surfaceContainerHigh
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(translate - 400f, 0f),
+        end = Offset(translate, 240f),
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -596,7 +671,7 @@ fun LoadingShimmerCard(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(shimmerBrush),
         )
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -604,7 +679,7 @@ fun LoadingShimmerCard(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(shimmerBrush),
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -613,7 +688,7 @@ fun LoadingShimmerCard(modifier: Modifier = Modifier) {
                         .fillMaxWidth(0.85f)
                         .height(14.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(shimmerBrush),
                 )
                 Spacer(Modifier.height(6.dp))
                 Box(
@@ -621,7 +696,7 @@ fun LoadingShimmerCard(modifier: Modifier = Modifier) {
                         .fillMaxWidth(0.5f)
                         .height(11.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(shimmerBrush),
                 )
             }
         }

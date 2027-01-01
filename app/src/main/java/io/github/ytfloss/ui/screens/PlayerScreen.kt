@@ -12,6 +12,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,8 +106,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,6 +128,7 @@ import io.github.ytfloss.data.model.StreamEngine
 import io.github.ytfloss.data.model.SubtitleOption
 import io.github.ytfloss.data.model.UserControlHelpers
 import io.github.ytfloss.data.model.VideoItem
+import io.github.ytfloss.data.playback.PlaybackHelpers
 import io.github.ytfloss.ui.components.ChannelAvatar
 import io.github.ytfloss.ui.components.CompactVideoRow
 import io.github.ytfloss.util.Formatters
@@ -199,6 +204,7 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val haptics = LocalHapticFeedback.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val scope = rememberCoroutineScope()
 
@@ -226,8 +232,8 @@ fun PlayerScreen(
         else -> "Fit"
     }
 
-    var playbackSpeed by remember {
-        mutableFloatStateOf(exoPlayer.playbackParameters.speed.takeIf { it > 0f } ?: defaultPlaybackSpeed)
+    var playbackSpeed by remember(video.id, defaultPlaybackSpeed) {
+        mutableFloatStateOf(exoPlayer.playbackParameters.speed.takeIf { it > 0f && it != 1.0f } ?: defaultPlaybackSpeed)
     }
     var speedBeforeBoost by remember { mutableFloatStateOf(playbackSpeed) }
     var isHoldingSpeedBoost by remember { mutableStateOf(false) }
@@ -392,6 +398,7 @@ fun PlayerScreen(
                                 step
                             }
                             cumulativeSeekSeconds = nextTotal
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             seekByDelta(step * 1000L)
                             gestureHudText = if (isRight) "+${nextTotal}s »" else "« ${nextTotal}s"
                         },
@@ -406,6 +413,7 @@ fun PlayerScreen(
                                 boosted = true
                                 speedBeforeBoost = playbackSpeed
                                 isHoldingSpeedBoost = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 exoPlayer.setPlaybackSpeed(2.0f)
                             }
                             tryAwaitRelease()
@@ -504,15 +512,15 @@ fun PlayerScreen(
             // Hold-to-2x speed indicator pill
             androidx.compose.animation.AnimatedVisibility(
                 visible = isHoldingSpeedBoost,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 14.dp),
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.78f),
+                    color = Color.Black.copy(alpha = 0.8f),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -546,10 +554,10 @@ fun PlayerScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.68f),
+                                0f to Color.Black.copy(alpha = 0.74f),
                                 0.3f to Color.Black.copy(alpha = 0.22f),
                                 0.7f to Color.Black.copy(alpha = 0.28f),
-                                1f to Color.Black.copy(alpha = 0.78f),
+                                1f to Color.Black.copy(alpha = 0.84f),
                             ),
                         )
                         .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier),
@@ -686,24 +694,44 @@ fun PlayerScreen(
 
                         // Speed selector
                         Box {
-                            IconButton(
-                                onClick = {
-                                    showSpeedMenu = true
-                                    interactionTick++
-                                },
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Speed,
-                                    contentDescription = "Playback speed",
-                                    tint = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                            if (playbackSpeed != 1.0f) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            showSpeedMenu = true
+                                            interactionTick++
+                                        },
+                                ) {
+                                    Text(
+                                        text = PlaybackHelpers.formatSpeedLabel(playbackSpeed),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        showSpeedMenu = true
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Speed,
+                                        contentDescription = "Playback speed",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                             DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
                                 listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
                                     DropdownMenuItem(
-                                        text = { Text("${spd}x" + if (spd == playbackSpeed) "  ✓" else "") },
+                                        text = { Text(PlaybackHelpers.formatSpeedLabel(spd) + if (spd == playbackSpeed) "  ✓" else "") },
                                         onClick = {
                                             playbackSpeed = spd
                                             showSpeedMenu = false
@@ -1509,14 +1537,25 @@ fun PlayerScreen(
                             val isActive = activeChapter?.startSeconds == ch.startSeconds
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.clickable { exoPlayer.seekTo(ch.startSeconds * 1000L) },
+                                color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { exoPlayer.seekTo(ch.startSeconds * 1000L) },
                             ) {
                                 Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(Formatters.formatDuration(ch.startSeconds), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        Formatters.formatDuration(ch.startSeconds),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                    )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(ch.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1)
+                                    Text(
+                                        ch.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
@@ -1626,8 +1665,8 @@ private fun PlayerActionPill(
     highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val bgColor = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
-    val fgColor = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val bgColor = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    val fgColor = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     Surface(
         shape = RoundedCornerShape(50),
         color = bgColor,
