@@ -14,13 +14,13 @@ object PlaybackHelpers {
         "ERROR_CODE_TIMEOUT",
     )
 
-    fun isExpiredStreamHttpCode(httpCode: Int): Boolean =
+    fun isExpiredStreamHttpCode(httpCode: Int?): Boolean =
         httpCode == 403 || httpCode == 410
 
-    fun isTransientServerHttpCode(httpCode: Int): Boolean =
-        httpCode == 408 || httpCode == 429 || httpCode in 500..599
+    fun isTransientServerHttpCode(httpCode: Int?): Boolean =
+        httpCode == 408 || httpCode == 429 || (httpCode != null && httpCode in 500..599)
 
-    fun isTransientNetworkError(errorCodeName: String, httpCode: Int = -1): Boolean =
+    fun isTransientNetworkError(errorCodeName: String, httpCode: Int? = null): Boolean =
         errorCodeName in TRANSIENT_IO_ERROR_NAMES || isTransientServerHttpCode(httpCode)
 
     fun isCacheRelatedError(errorCodeName: String, causeClassName: String?): Boolean {
