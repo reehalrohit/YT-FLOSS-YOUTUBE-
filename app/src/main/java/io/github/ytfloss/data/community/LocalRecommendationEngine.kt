@@ -50,11 +50,45 @@ object LocalRecommendationEngine {
         "the", "and", "for", "with", "that", "this", "from", "your", "have", "what",
         "how", "why", "who", "when", "into", "over", "about", "after", "more", "most",
         "video", "official", "full", "new", "best", "top", "part", "ep", "hd", "4k",
-        "2023", "2024", "2025", "2026", "you", "are", "was", "will", "not", "but", "out",
+        "2023", "2024", "2025", "2026", "2027", "2028",
+        "you", "are", "was", "will", "not", "but", "out",
         "all", "one", "get", "can", "just", "now", "like", "make", "made", "live", "free",
         "feat", "ft", "vs", "day", "time", "world", "first", "last", "only", "back",
         "here", "there", "really", "actually", "every", "thing", "things", "watch", "must",
+        "shorts", "short", "clip", "clips", "episode", "trailer", "highlights",
+        "don", "didn", "isn", "won", "would", "could", "should", "going", "doesn",
+        "literally", "someone", "something", "everyone", "everything", "getting",
+        "making", "trying", "using", "doing", "being", "their", "where", "which",
+        "while", "until", "before", "through", "because", "always", "never", "maybe",
     )
+
+    private fun sourcePriority(source: RecommendationSource): Int = when (source) {
+        RecommendationSource.SUBSCRIPTIONS -> 5
+        RecommendationSource.ACCOUNT_RECS -> 4
+        RecommendationSource.DISCOVERY_SEARCH -> 3
+        RecommendationSource.TRENDING -> 2
+        RecommendationSource.EXPLORATION -> 1
+    }
+
+    /**
+     * Parses relative upload text (e.g. "3 hours ago", "2 days ago", "4 years ago")
+     * into a gentle freshness boost/penalty so recent uploads surface above stale ones.
+     */
+    internal fun computeFreshnessScore(uploadedText: String): Double {
+        val text = uploadedText.trim().lowercase(Locale.ROOT)
+        if (text.isBlank()) return 0.0
+        val match = Regex("(\\d+)\\s*(second|minute|hour|day|week|month|year)s?\\s*ago").find(text)
+            ?: return if (text.contains("just now") || text.contains("today")) 1.6 else 0.0
+        val amount = match.groupValues[1].toIntOrNull() ?: return 0.0
+        return when (match.groupValues[2]) {
+            "second", "minute", "hour" -> 1.6
+            "day" -> if (amount <= 7) 1.1 else 0.5
+            "week" -> if (amount <= 4) 0.5 else 0.1
+            "month" -> if (amount <= 3) 0.15 else 0.0
+            "year" -> if (amount >= 3) -0.7 else -0.3
+            else -> 0.0
+        }
+    }
 
     fun buildTasteProfile(
         history: List<VideoItem>,
@@ -85,7 +119,8 @@ object LocalRecommendationEngine {
 
     /**
      * Builds up to [maxQueries] fresh discovery search queries from the user's decayed profile,
-     * preferring repeated genuine interests (avoiding rare one-off word fixation like Flow #2735).
+     * preferring repeated genuine interests and only pairing topics that actually co-occurred
+     * in real watched/liked/searched titles (avoiding unrelated blends like "rust cooking").
      */
     fun generateDiscoveryQueries(
         profile: LocalTasteProfile,
@@ -98,12 +133,12 @@ object LocalRecommendationEngine {
         val ctx = TasteProfileStore.currentTimeContext(nowMs)
         val slotWeights = profile.slotTopics[ctx.slotKey].orEmpty()
         val combined = mutableMapOf<String, Double>()
+        val coPairs = profile.topicPairs.toMutableMap()
 
         profile.topics.values.forEach { mem ->
             if (mem.topic in profile.mutedTopics) return@forEach
             val base = TasteProfileStore.decayedWeight(mem.weight, mem.lastUpdatedMs, nowMs)
             if (base <= 0.3) return@forEach
-            // Sublinear hit bonus favors repeated genuine subjects over one-off rare words
             val repetitionBoost = 1.0 + ln(1.0 + mem.hits.coerceAtLeast(1).toDouble()) * 0.45
             val slotBonus = (slotWeights[mem.topic] ?: 0.0) * 0.25
             combined[mem.topic] = (combined[mem.topic] ?: 0.0) + base * repetitionBoost + slotBonus
@@ -122,13 +157,23 @@ object LocalRecommendationEngine {
         if (combined.isEmpty()) {
             val counts = mutableMapOf<String, Int>()
             likedVideos.take(25).forEach { v ->
-                tokenize(v.title).forEach { kw ->
-                    if (kw !in profile.mutedTopics) counts[kw] = (counts[kw] ?: 0) + 2
+                val toks = tokenize(v.title).filter { it !in profile.mutedTopics }
+                toks.forEach { kw -> counts[kw] = (counts[kw] ?: 0) + 2 }
+                for (i in toks.indices) {
+                    for (j in i + 1 until toks.size.coerceAtMost(6)) {
+                        val pk = TasteProfileStore.pairKey(toks[i], toks[j])
+                        coPairs[pk] = (coPairs[pk] ?: 0) + 2
+                    }
                 }
             }
             history.take(30).forEach { v ->
-                tokenize(v.title).forEach { kw ->
-                    if (kw !in profile.mutedTopics) counts[kw] = (counts[kw] ?: 0) + 1
+                val toks = tokenize(v.title).filter { it !in profile.mutedTopics }
+                toks.forEach { kw -> counts[kw] = (counts[kw] ?: 0) + 1 }
+                for (i in toks.indices) {
+                    for (j in i + 1 until toks.size.coerceAtMost(6)) {
+                        val pk = TasteProfileStore.pairKey(toks[i], toks[j])
+                        coPairs[pk] = (coPairs[pk] ?: 0) + 1
+                    }
                 }
             }
             counts.entries
@@ -154,13 +199,33 @@ object LocalRecommendationEngine {
         }
 
         val queries = mutableListOf<String>()
-        if (rotated.size >= 2) {
-            queries.add("${rotated[0]} ${rotated[1]}")
+        val usedTerms = mutableSetOf<String>()
+
+        // Prefer pairing the anchor topic with its strongest co-occurring partner in topPool
+        val anchor = rotated.first()
+        val partner = rotated.drop(1)
+            .mapNotNull { candidate ->
+                val count = coPairs[TasteProfileStore.pairKey(anchor, candidate)] ?: 0
+                if (count > 0) candidate to count else null
+            }
+            .maxByOrNull { it.second }
+            ?.first
+
+        if (partner != null) {
+            queries.add("$anchor $partner")
+            usedTerms.add(anchor)
+            usedTerms.add(partner)
+        } else {
+            queries.add(anchor)
+            usedTerms.add(anchor)
         }
-        rotated.drop(if (rotated.size >= 2) 2 else 0).forEach { term ->
-            if (queries.size < maxQueries) queries.add(term)
+
+        rotated.forEach { term ->
+            if (queries.size < maxQueries && term !in usedTerms) {
+                queries.add(term)
+                usedTerms.add(term)
+            }
         }
-        if (queries.isEmpty()) queries.add(rotated.first())
         return queries.take(maxQueries)
     }
 
@@ -184,7 +249,7 @@ object LocalRecommendationEngine {
     }
 
     /**
-     * Full Flow-inspired multi-source ranking with decay, time-of-day affinity,
+     * Full Flow-inspired multi-source ranking with decay, time-of-day affinity, upload freshness,
      * topic/creator diversity interleaving, dismissal filtering, and RankTrace explanations.
      */
     fun rankSourcedCandidates(
@@ -233,7 +298,7 @@ object LocalRecommendationEngine {
             topicWeights[kw] = (topicWeights[kw] ?: 0.0) + decayed * 0.5
         }
 
-        // Deduplicate by video id, keeping the highest-signal source attribution
+        // Deduplicate by video id, keeping the highest-priority source attribution
         val deduped = candidates
             .filter { sc ->
                 val ch = sc.video.channelName.lowercase(Locale.ROOT)
@@ -241,6 +306,7 @@ object LocalRecommendationEngine {
                     ch !in profile.mutedChannels &&
                     tokenize(sc.video.title).none { it in profile.mutedTopics }
             }
+            .sortedByDescending { sourcePriority(it.source) }
             .distinctBy { it.video.id }
 
         if (deduped.isEmpty()) return emptyList<VideoItem>() to emptyMap()
@@ -274,13 +340,14 @@ object LocalRecommendationEngine {
             val topicScore = rawTopicScore.coerceIn(-4.0, 12.0)
             timeSlotScore = timeSlotScore.coerceAtMost(4.0)
 
+            val freshness = computeFreshnessScore(v.uploadedText)
             var noveltyScore = when (sc.source) {
                 RecommendationSource.EXPLORATION -> 2.4
                 RecommendationSource.DISCOVERY_SEARCH -> 1.6
                 RecommendationSource.SUBSCRIPTIONS -> 1.4
-                RecommendationSource.ACCOUNT_RECS -> 1.0
+                RecommendationSource.ACCOUNT_RECS -> 1.5
                 RecommendationSource.TRENDING -> 0.5
-            }
+            } + freshness
             if (v.viewCount in 10_000L..5_000_000L) noveltyScore += 0.4
 
             var penaltyScore = 0.0
@@ -298,6 +365,7 @@ object LocalRecommendationEngine {
                 inSubs = ch in subscribedNames,
                 matchedTopics = topMatched,
                 timeSlotScore = timeSlotScore,
+                freshnessScore = freshness,
                 dayBucket = ctx.dayBucket,
                 slot = ctx.slot,
             )
@@ -372,6 +440,7 @@ object LocalRecommendationEngine {
         inSubs: Boolean,
         matchedTopics: List<String>,
         timeSlotScore: Double,
+        freshnessScore: Double,
         dayBucket: DayBucket,
         slot: TimeSlot,
     ): String {
@@ -386,6 +455,9 @@ object LocalRecommendationEngine {
         }
         if (matchedTopics.isNotEmpty()) {
             parts.add("matches ${matchedTopics.take(2).joinToString(", ")}")
+        }
+        if (freshnessScore >= 1.0) {
+            parts.add("fresh upload")
         }
         if (timeSlotScore >= 0.5) {
             parts.add("fits ${dayBucket.label} ${slot.label.lowercase(Locale.ROOT)}")

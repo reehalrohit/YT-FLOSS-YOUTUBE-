@@ -64,6 +64,8 @@ data class LocalTasteProfile(
     /** Key format: "WEEKDAY_MORNING" -> topic -> weight */
     val slotTopics: Map<String, Map<String, Double>> = emptyMap(),
     val searchTopics: Map<String, TopicMemory> = emptyMap(),
+    /** Co-occurring topic pairs ("a|b" sorted alphabetically -> count) for cleaner discovery queries */
+    val topicPairs: Map<String, Int> = emptyMap(),
     val dismissedVideoIds: Set<String> = emptySet(),
     val mutedTopics: Set<String> = emptySet(),
     val mutedChannels: Set<String> = emptySet(),
@@ -94,6 +96,7 @@ object TasteProfileStore {
     private const val MAX_TOPICS = 220
     private const val MAX_CHANNELS = 160
     private const val MAX_SEARCH_TOPICS = 120
+    private const val MAX_TOPIC_PAIRS = 200
     private const val MAX_DISMISSED = 400
     private const val TOPIC_HALF_LIFE_DAYS = 21.0
     private const val SEARCH_HALF_LIFE_DAYS = 10.0
@@ -128,7 +131,7 @@ object TasteProfileStore {
     }
 
     fun decayedWeight(weight: Double, lastUpdatedMs: Long, nowMs: Long, halfLifeDays: Double = TOPIC_HALF_LIFE_DAYS): Double {
-        if (weight <= 0.0) return 0.0
+        if (weight == 0.0) return 0.0
         if (lastUpdatedMs <= 0L || nowMs <= lastUpdatedMs) return weight
         val ageDays = (nowMs - lastUpdatedMs) / MS_PER_DAY
         val factor = exp(-ln(2.0) * ageDays / halfLifeDays)
@@ -137,6 +140,52 @@ object TasteProfileStore {
 
     fun decayedSearchWeight(weight: Double, lastUpdatedMs: Long, nowMs: Long): Double =
         decayedWeight(weight, lastUpdatedMs, nowMs, SEARCH_HALF_LIFE_DAYS)
+
+    /**
+     * Converts actual playback progress/elapsed time into an attention-aware watch ratio [0..1].
+     * For live streams or unknown durations, maps session elapsed duration smoothly.
+     */
+    fun computeWatchRatio(
+        positionMs: Long,
+        durationMs: Long,
+        isLive: Boolean,
+        sessionElapsedMs: Long,
+    ): Float {
+        if (!isLive && durationMs > 0L) {
+            return (positionMs.coerceAtLeast(0L).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        }
+        val elapsedSec = (sessionElapsedMs / 1000L).coerceAtLeast(0L)
+        return when {
+            elapsedSec < 20L -> 0.08f
+            elapsedSec < 60L -> 0.25f
+            elapsedSec < 180L -> 0.50f
+            else -> 0.80f
+        }
+    }
+
+    fun pairKey(a: String, b: String): String =
+        if (a <= b) "$a|$b" else "$b|$a"
+
+    private fun addTopicPairs(
+        existing: Map<String, Int>,
+        tokens: List<String>,
+        increment: Int = 1,
+    ): Map<String, Int> {
+        val limited = tokens.distinct().take(6)
+        if (limited.size < 2) return existing
+        val next = existing.toMutableMap()
+        for (i in limited.indices) {
+            for (j in i + 1 until limited.size) {
+                val key = pairKey(limited[i], limited[j])
+                next[key] = ((next[key] ?: 0) + increment).coerceAtMost(50)
+            }
+        }
+        if (next.size <= MAX_TOPIC_PAIRS) return next
+        return next.entries
+            .sortedByDescending { it.value }
+            .take(MAX_TOPIC_PAIRS)
+            .associate { it.key to it.value }
+    }
 
     fun recordWatch(
         profile: LocalTasteProfile,
@@ -175,8 +224,8 @@ object TasteProfileStore {
         val nextSlots = profile.slotTopics.toMutableMap()
         val currentSlotMap = nextSlots[ctx.slotKey]?.toMutableMap() ?: mutableMapOf()
         val topicDelta = if (isSkip) delta * 0.6 else delta
-        LocalRecommendationEngine.tokenize(video.title).forEach { kw ->
-            if (kw in profile.mutedTopics) return@forEach
+        val cleanTokens = LocalRecommendationEngine.tokenize(video.title).filter { it !in profile.mutedTopics }
+        cleanTokens.forEach { kw ->
             val prev = nextTopics[kw] ?: TopicMemory(topic = kw)
             val decayed = decayedWeight(prev.weight, prev.lastUpdatedMs, nowMs)
             nextTopics[kw] = prev.copy(
@@ -189,11 +238,13 @@ object TasteProfileStore {
             }
         }
         nextSlots[ctx.slotKey] = trimSlotMap(currentSlotMap)
+        val nextPairs = if (!isSkip) addTopicPairs(profile.topicPairs, cleanTokens, increment = 1) else profile.topicPairs
 
         return profile.copy(
             topics = trimTopics(nextTopics, MAX_TOPICS, nowMs),
             channels = trimChannels(nextChannels, MAX_CHANNELS, nowMs),
             slotTopics = nextSlots,
+            topicPairs = nextPairs,
             totalWatches = if (isSkip) profile.totalWatches else profile.totalWatches + 1,
             totalSkips = if (isSkip) profile.totalSkips + 1 else profile.totalSkips,
             updatedAtMs = nowMs,
@@ -225,8 +276,8 @@ object TasteProfileStore {
         val nextTopics = profile.topics.toMutableMap()
         val nextSlots = profile.slotTopics.toMutableMap()
         val currentSlotMap = nextSlots[ctx.slotKey]?.toMutableMap() ?: mutableMapOf()
-        LocalRecommendationEngine.tokenize(video.title).forEach { kw ->
-            if (kw in profile.mutedTopics) return@forEach
+        val cleanTokens = LocalRecommendationEngine.tokenize(video.title).filter { it !in profile.mutedTopics }
+        cleanTokens.forEach { kw ->
             val prev = nextTopics[kw] ?: TopicMemory(topic = kw)
             val decayed = decayedWeight(prev.weight, prev.lastUpdatedMs, nowMs)
             nextTopics[kw] = prev.copy(
@@ -237,11 +288,13 @@ object TasteProfileStore {
             currentSlotMap[kw] = ((currentSlotMap[kw] ?: 0.0) + boost * 0.8).coerceAtMost(18.0)
         }
         nextSlots[ctx.slotKey] = trimSlotMap(currentSlotMap)
+        val nextPairs = addTopicPairs(profile.topicPairs, cleanTokens, increment = if (isLike) 2 else 1)
 
         return profile.copy(
             topics = trimTopics(nextTopics, MAX_TOPICS, nowMs),
             channels = trimChannels(nextChannels, MAX_CHANNELS, nowMs),
             slotTopics = nextSlots,
+            topicPairs = nextPairs,
             totalLikes = if (isLike) profile.totalLikes + 1 else profile.totalLikes,
             totalSaves = if (isLike) profile.totalSaves else profile.totalSaves + 1,
             updatedAtMs = nowMs,
@@ -255,8 +308,8 @@ object TasteProfileStore {
     ): LocalTasteProfile {
         if (profile.paused || query.isBlank()) return profile
         val nextSearch = profile.searchTopics.toMutableMap()
-        LocalRecommendationEngine.tokenize(query).forEach { kw ->
-            if (kw in profile.mutedTopics) return@forEach
+        val cleanTokens = LocalRecommendationEngine.tokenize(query).filter { it !in profile.mutedTopics }
+        cleanTokens.forEach { kw ->
             val prev = nextSearch[kw] ?: TopicMemory(topic = kw)
             val decayed = decayedSearchWeight(prev.weight, prev.lastUpdatedMs, nowMs)
             nextSearch[kw] = prev.copy(
@@ -265,8 +318,10 @@ object TasteProfileStore {
                 lastUpdatedMs = nowMs,
             )
         }
+        val nextPairs = addTopicPairs(profile.topicPairs, cleanTokens, increment = 2)
         return profile.copy(
             searchTopics = trimTopics(nextSearch, MAX_SEARCH_TOPICS, nowMs, SEARCH_HALF_LIFE_DAYS),
+            topicPairs = nextPairs,
             totalSearches = profile.totalSearches + 1,
             updatedAtMs = nowMs,
         )
