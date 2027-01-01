@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.29",
+            title = "Smarter On-Device Recommendations",
+            highlights = listOf(
+                "Replaced premature tap-time learning with real attention-aware watch ratios measured on switch, finish, or close (quick bounces now register as light skips)",
+                "Fixed negative weight decay so skips and 'Not interested' feedback actually suppress unwanted creators and topics across sessions",
+                "Added topic co-occurrence tracking so discovery searches only pair genuinely related interests (no more unrelated keyword mashups)",
+                "Added upload freshness scoring, expanded clickbait/filler stop words, highest-priority source attribution during deduplication, and subscribed creator rotation",
+                "Applied Taste Profile filtering (muted topics/channels & dismissed videos) and soft re-ranking to the 'All' home feed as well as 'For You'",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.28",
             title = "Playback Reliability & Material 3 UI Polish",
             highlights = listOf(

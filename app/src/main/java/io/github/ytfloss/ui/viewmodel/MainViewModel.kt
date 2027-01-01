@@ -194,6 +194,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var fadeInJob: Job? = null
     private var currentChannelUrl: String = ""
     private var lastWatchPositionSavedMs: Long = 0L
+    private var tasteRecordedForVideoId: String? = null
+    private var watchSessionStartedAtMs: Long = 0L
     private var lastAutoFallbackVideoId: String? = null
     private var triedAltManifestForVideoId: String? = null
     private var lastHttpRefreshVideoId: String? = null
@@ -437,6 +439,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (playbackState == Player.STATE_ENDED) {
+                flushPendingWatchTasteSignal(forceCompleted = true)
                 if (_sleepAtEndOfMedia.value) {
                     _sleepAtEndOfMedia.value = false
                     exoPlayer.pause()
@@ -893,6 +896,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Records the user's real attention-aware watch ratio into TasteProfileStore once per session
+     * (so quick bounces register as light skips while deep watches carry strong positive weight).
+     */
+    private fun flushPendingWatchTasteSignal(forceCompleted: Boolean = false) {
+        if (settings.value.pauseWatchHistory) return
+        val activeVideo = _playerState.value.video ?: return
+        if (activeVideo.id.isBlank() || activeVideo.id.startsWith("local_")) return
+        if (tasteRecordedForVideoId == activeVideo.id) return
+        val startedAt = watchSessionStartedAtMs
+        if (startedAt <= 0L && !forceCompleted) return
+        val elapsedMs = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else 0L
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val durMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+            ?: (activeVideo.durationSeconds * 1000L).coerceAtLeast(0L)
+        val isLive = isCurrentVideoLive()
+        val ratio = if (forceCompleted) {
+            1.0f
+        } else {
+            TasteProfileStore.computeWatchRatio(
+                positionMs = posMs,
+                durationMs = durMs,
+                isLive = isLive,
+                sessionElapsedMs = elapsedMs,
+            )
+        }
+        // Only lock in the session score when switching/ending/closing so partial opens are captured accurately
+        tasteRecordedForVideoId = activeVideo.id
+        updateTasteProfile { TasteProfileStore.recordWatch(it, activeVideo, watchRatio = ratio) }
+    }
+
     // --- Feeds + DeArrow lazy enrichment + On-Device Recommendations ---
 
     fun loadHomeFeed(category: String = _homeState.value.selectedCategory) {
@@ -917,8 +951,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else emptyList()
                 _discoveryQueries.value = queries
 
-                val explorationTopics = listOf("Science", "Documentaries", "Tech", "Music", "Podcasts", "Linux", "History")
-                val exploreTopic = explorationTopics[seed % explorationTopics.size]
+                val baseExplorationTopics = listOf("Science", "Documentaries", "Tech", "Music", "Podcasts", "Linux", "History", "Engineering", "Nature")
+                val allowedExplore = baseExplorationTopics.filter { it.lowercase(java.util.Locale.ROOT) !in profile.mutedTopics }
+                val exploreTopic = if (allowedExplore.isNotEmpty()) {
+                    allowedExplore[seed % allowedExplore.size]
+                } else null
 
                 val sourcedPool = coroutineScope {
                     val accountJob = if (useAccountRecs) {
@@ -941,8 +978,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     val subsJob = if (profile.sources.useSubscriptions && subscriptions.value.isNotEmpty()) {
                         async {
+                            val allSubs = subscriptions.value
+                            val rotatedSubs = if (allSubs.size > 6) {
+                                val offset = (seed * 3) % allSubs.size
+                                (allSubs.drop(offset) + allSubs.take(offset)).take(6)
+                            } else {
+                                allSubs
+                            }
                             coroutineScope {
-                                subscriptions.value.take(6).map { sub ->
+                                rotatedSubs.map { sub ->
                                     async {
                                         repo.getChannel(sub.channelUrl)
                                             .getOrNull()?.videos?.take(4)
@@ -964,7 +1008,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    val exploreJob = if (profile.sources.useExploration) {
+                    val exploreJob = if (profile.sources.useExploration && exploreTopic != null) {
                         async {
                             repo.search(exploreTopic)
                                 .getOrNull()
@@ -1009,20 +1053,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (useAccountRecs) {
                 val recs = innerTubeClient.fetchHomeRecommendations(settings.value.contentCountry).getOrNull()
                 if (!recs.isNullOrEmpty()) {
-                    viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, recs) }
-                    _homeState.update { it.copy(items = recs, isLoading = false, errorMessage = null) }
-                    enrichDeArrowForFeed(recs.take(12))
+                    val (ranked, traces) = withContext(Dispatchers.Default) {
+                        LocalRecommendationEngine.rankSourcedCandidates(
+                            candidates = recs.map { SourcedCandidate(it, RecommendationSource.ACCOUNT_RECS) },
+                            history = history.value,
+                            likedVideos = likedVideos.value,
+                            subscriptions = subscriptions.value,
+                            profile = profile,
+                        )
+                    }
+                    val finalList = ranked.ifEmpty { recs }
+                    _recommendationReasons.value = traces
+                    viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, finalList) }
+                    _homeState.update { it.copy(items = finalList, isLoading = false, errorMessage = null) }
+                    enrichDeArrowForFeed(finalList.take(12))
                     return@launch
                 }
             }
 
             val result = repo.getHomeFeed(category)
             result.onSuccess { rawList ->
-                if (category == "All" && rawList.isNotEmpty()) {
-                    viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, rawList) }
+                val hasTasteFilters = profile.dismissedVideoIds.isNotEmpty() ||
+                    profile.mutedTopics.isNotEmpty() ||
+                    profile.mutedChannels.isNotEmpty() ||
+                    profile.topics.isNotEmpty() ||
+                    profile.channels.isNotEmpty()
+                val finalList = if (category == "All" && hasTasteFilters && rawList.isNotEmpty()) {
+                    val (ranked, traces) = withContext(Dispatchers.Default) {
+                        LocalRecommendationEngine.rankSourcedCandidates(
+                            candidates = rawList.map { SourcedCandidate(it, RecommendationSource.TRENDING) },
+                            history = history.value,
+                            likedVideos = likedVideos.value,
+                            subscriptions = subscriptions.value,
+                            profile = profile,
+                        )
+                    }
+                    _recommendationReasons.value = traces
+                    ranked
+                } else {
+                    rawList
                 }
-                _homeState.update { it.copy(items = rawList, isLoading = false) }
-                enrichDeArrowForFeed(rawList.take(12))
+                if (category == "All" && finalList.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) { HomeFeedCache.save(app, finalList) }
+                }
+                _homeState.update { it.copy(items = finalList, isLoading = false) }
+                enrichDeArrowForFeed(finalList.take(12))
             }.onFailure { err ->
                 _homeState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Network error") }
             }
@@ -1303,8 +1378,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         overrideResumePositionMs: Long? = null,
         isSmartReplace: Boolean = false,
     ) {
-        // Persist previous video's position before switching
+        // Persist previous video's position & real watch-ratio taste signal before switching
         persistCurrentWatchPositionIfNeeded(force = true)
+        if (_playerState.value.video?.id != video.id) {
+            flushPendingWatchTasteSignal()
+            tasteRecordedForVideoId = null
+            watchSessionStartedAtMs = System.currentTimeMillis()
+        }
         playVideoJob?.cancel()
         if (overrideEngine == null && !bypassCache && !isSmartReplace) {
             lastAutoFallbackVideoId = null
@@ -1412,7 +1492,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val savedPosMs = if (!video.isLive && settings.value.autoResumeEnabled) repo.getSavedPositionMs(video.id) else 0L
             if (!settings.value.pauseWatchHistory) {
                 repo.recordWatch(video)
-                updateTasteProfile { TasteProfileStore.recordWatch(it, video, watchRatio = 0.65f) }
             }
             val engineToUse = overrideEngine ?: settings.value.streamEngine
             val res = repo.resolveStream(video.url, engineToUse, bypassCache = bypassCache)
@@ -1741,6 +1820,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closePlayer() {
         persistCurrentWatchPositionIfNeeded(force = true)
+        flushPendingWatchTasteSignal()
+        tasteRecordedForVideoId = null
+        watchSessionStartedAtMs = 0L
         playVideoJob?.cancel()
         fadeInJob?.cancel()
         pendingFadeInOnNext = false
