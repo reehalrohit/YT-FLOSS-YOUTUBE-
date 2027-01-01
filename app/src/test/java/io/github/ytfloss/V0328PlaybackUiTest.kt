@@ -13,6 +13,7 @@ class V0328PlaybackUiTest {
     fun errorClassificationCoversExpiredTransientAndCacheErrors() {
         assertTrue(PlaybackHelpers.isExpiredStreamHttpCode(403))
         assertTrue(PlaybackHelpers.isExpiredStreamHttpCode(410))
+        assertFalse(PlaybackHelpers.isExpiredStreamHttpCode(null))
         assertFalse(PlaybackHelpers.isExpiredStreamHttpCode(404))
         assertFalse(PlaybackHelpers.isExpiredStreamHttpCode(500))
 
@@ -20,7 +21,7 @@ class V0328PlaybackUiTest {
         assertTrue(PlaybackHelpers.isTransientNetworkError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
         assertTrue(PlaybackHelpers.isTransientNetworkError("ERROR_CODE_IO_BAD_HTTP_STATUS", httpCode = 503))
         assertFalse(PlaybackHelpers.isTransientNetworkError("ERROR_CODE_IO_BAD_HTTP_STATUS", httpCode = 403))
-        assertFalse(PlaybackHelpers.isTransientNetworkError("ERROR_CODE_DECODING_FAILED", httpCode = -1))
+        assertFalse(PlaybackHelpers.isTransientNetworkError("ERROR_CODE_DECODING_FAILED", httpCode = null))
 
         assertTrue(PlaybackHelpers.isCacheRelatedError("ERROR_CODE_IO_UNSPECIFIED", null))
         assertTrue(PlaybackHelpers.isCacheRelatedError("ERROR_CODE_UNSPECIFIED", null))
