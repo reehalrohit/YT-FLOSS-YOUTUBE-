@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.30",
+            title = "Player Power Controls, Timestamps & Auto-Chapters",
+            highlights = listOf(
+                "Clickable timestamps and web links inside video descriptions and comments (skips truncated URLs automatically)",
+                "Auto-chapters generated from 3+ timestamp lines in descriptions when official chapters are unavailable",
+                "Picture-in-Picture 'Audio' action to switch seamlessly to background audio-only playback without rebuffering",
+                "Pinned & creator-hearted badges plus expandable long comments inside the comments sheet",
+                "Desktop: hold Space / mouse for 2x speed, Theatre Mode (T), Next video (N), Command Palette (Ctrl+K), Sleep Timer, in-player comments, auto-resume on network drops, and next-video prefetching",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.29",
             title = "Smarter On-Device Recommendations",
             highlights = listOf(

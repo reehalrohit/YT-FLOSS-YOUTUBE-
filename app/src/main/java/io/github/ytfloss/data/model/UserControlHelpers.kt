@@ -206,4 +206,102 @@ object UserControlHelpers {
         }
         return if (dvrDurationMs > 0L) rawTarget.coerceAtMost(dvrDurationMs) else rawTarget
     }
+
+    enum class RichSpanKind { URL, TIMESTAMP }
+
+    data class RichTextSpan(
+        val start: Int,
+        val end: Int,
+        val kind: RichSpanKind,
+        val value: String,
+        val timestampSeconds: Long = 0L,
+    )
+
+    private val URL_REGEX = Regex("https?://\\S+")
+    private val TIMESTAMP_REGEX = Regex("(?<![\\d:.])(?:\\d{1,2}:)?\\d{1,2}:\\d{2}(?![\\d:])")
+
+    /**
+     * Parses MM:SS or H:MM:SS into seconds, rejecting invalid minute/second fields (>= 60).
+     */
+    fun parseTimestampSeconds(token: String): Long? {
+        val parts = token.trim().split(":")
+        if (parts.size !in 2..3) return null
+        val nums = parts.map { it.toLongOrNull() ?: return null }
+        val seconds = nums.last()
+        val minutes = nums[nums.size - 2]
+        if (seconds !in 0L..59L) return null
+        if (parts.size == 3 && minutes !in 0L..59L) return null
+        return nums.fold(0L) { acc, n -> acc * 60L + n }
+    }
+
+    /**
+     * Finds clickable web URLs (skipping YouTube-truncated links ending in ... / …)
+     * and clickable timestamps inside video descriptions and comments.
+     */
+    fun findRichTextSpans(text: String, maxDurationSeconds: Long = 0L): List<RichTextSpan> {
+        if (text.isBlank()) return emptyList()
+        val urlRanges = mutableListOf<IntRange>()
+        val spans = mutableListOf<RichTextSpan>()
+
+        for (match in URL_REGEX.findAll(text)) {
+            val raw = match.value
+            urlRanges += match.range
+            if (raw.endsWith("...") || raw.endsWith("…")) continue
+            val clean = raw.trimEnd('.', ',', ')', ']', ';', ':', '!', '?', '"', '\'')
+            if (clean.length <= 8) continue
+            spans += RichTextSpan(
+                start = match.range.first,
+                end = match.range.first + clean.length,
+                kind = RichSpanKind.URL,
+                value = clean,
+            )
+        }
+
+        for (match in TIMESTAMP_REGEX.findAll(text)) {
+            if (urlRanges.any { match.range.first in it }) continue
+            val sec = parseTimestampSeconds(match.value) ?: continue
+            if (maxDurationSeconds > 0L && sec > maxDurationSeconds) continue
+            spans += RichTextSpan(
+                start = match.range.first,
+                end = match.range.last + 1,
+                kind = RichSpanKind.TIMESTAMP,
+                value = match.value,
+                timestampSeconds = sec,
+            )
+        }
+
+        return spans.sortedBy { it.start }
+    }
+
+    /**
+     * Converts 3+ timestamp lines in a video description into ChapterItems when YouTube
+     * does not provide official chapter metadata.
+     */
+    fun parseDescriptionChapters(
+        description: String,
+        durationSeconds: Long = 0L,
+    ): List<ChapterItem> {
+        if (description.isBlank()) return emptyList()
+        val found = linkedMapOf<Long, ChapterItem>()
+        for (rawLine in description.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val match = TIMESTAMP_REGEX.find(line) ?: continue
+            val sec = parseTimestampSeconds(match.value) ?: continue
+            if (durationSeconds > 0L && sec > durationSeconds) continue
+            if (sec in found) continue
+            val before = line.substring(0, match.range.first).trim(' ', '-', '–', '—', '|', '•', ':', '(', '[')
+            val after = line.substring(match.range.last + 1).trim(' ', '-', '–', '—', '|', '•', ':', ')', ']')
+            val title = when {
+                after.isNotBlank() && before.length <= 3 -> after
+                before.isNotBlank() && after.isBlank() -> before
+                after.isNotBlank() -> after
+                before.isNotBlank() -> before
+                else -> "Chapter ${found.size + 1}"
+            }.take(80)
+            found[sec] = ChapterItem(title = title, startSeconds = sec)
+        }
+        return if (found.size >= 3) found.values.sortedBy { it.startSeconds } else emptyList()
+    }
 }
+

@@ -134,6 +134,104 @@ function formatBytes(bytes) {
   return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
+const URL_RE = /https?:\/\/\S+/g;
+const TIMESTAMP_RE = /(?<![\d:.])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])/g;
+
+function parseTimestampSeconds(token) {
+  const parts = String(token || '').trim().split(':');
+  if (parts.length < 2 || parts.length > 3) return null;
+  if (!parts.every((p) => /^\d+$/.test(p))) return null;
+  const nums = parts.map(Number);
+  const seconds = nums[nums.length - 1];
+  const minutes = nums[nums.length - 2];
+  if (seconds < 0 || seconds > 59) return null;
+  if (parts.length === 3 && (minutes < 0 || minutes > 59)) return null;
+  return nums.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+function parseLinkSegments(text, maxDurationSeconds = 0) {
+  const raw = String(text || '');
+  if (!raw) return [];
+  const matches = [];
+  const urlRanges = [];
+
+  for (const m of raw.matchAll(URL_RE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    urlRanges.push([start, end]);
+    if (m[0].endsWith('...') || m[0].endsWith('…')) continue;
+    const clean = m[0].replace(/[.,)\];:!?"']+$/, '');
+    if (clean.length <= 8 || !isSafeHttpUrl(clean)) continue;
+    matches.push({ start, end: start + clean.length, type: 'url', value: clean });
+  }
+
+  for (const m of raw.matchAll(TIMESTAMP_RE)) {
+    const start = m.index;
+    if (urlRanges.some(([s, e]) => start >= s && start < e)) continue;
+    const sec = parseTimestampSeconds(m[0]);
+    if (sec === null) continue;
+    if (maxDurationSeconds > 0 && sec > maxDurationSeconds) continue;
+    matches.push({ start, end: start + m[0].length, type: 'time', value: m[0], seconds: sec });
+  }
+
+  matches.sort((a, b) => a.start - b.start);
+  const segments = [];
+  let cursor = 0;
+  for (const hit of matches) {
+    if (hit.start < cursor) continue;
+    if (hit.start > cursor) segments.push({ type: 'text', value: raw.slice(cursor, hit.start) });
+    segments.push(hit.type === 'time'
+      ? { type: 'time', value: hit.value, seconds: hit.seconds }
+      : { type: 'url', value: hit.value });
+    cursor = hit.end;
+  }
+  if (cursor < raw.length) segments.push({ type: 'text', value: raw.slice(cursor) });
+  return segments;
+}
+
+function parseDescriptionChapters(description, durationSeconds = 0) {
+  const text = String(description || '');
+  if (!text.trim()) return [];
+  const map = new Map();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = line.match(/(?<![\d:.])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])/);
+    if (!m) continue;
+    const sec = parseTimestampSeconds(m[0]);
+    if (sec === null || map.has(sec)) continue;
+    if (durationSeconds > 0 && sec > durationSeconds) continue;
+    const before = line.slice(0, m.index).replace(/^[\s\-–—|•:(\[]+|[\s\-–—|•:(\[]+$/g, '');
+    const after = line.slice(m.index + m[0].length).replace(/^[\s\-–—|•:)\]]+|[\s\-–—|•:)\]]+$/g, '');
+    const title = (
+      after && before.length <= 3 ? after
+        : before && !after ? before
+          : after || before || `Chapter ${map.size + 1}`
+    ).slice(0, 80);
+    map.set(sec, { title, start: sec, end: 0 });
+  }
+  if (map.size < 3) return [];
+  return Array.from(map.values()).sort((a, b) => a.start - b.start);
+}
+
+function formatSleepCountdown(remainingMs) {
+  const ms = Number(remainingMs) || 0;
+  if (ms <= 0) return '';
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function filterPaletteCommands(commands, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return commands;
+  return commands.filter((cmd) => {
+    const hay = `${cmd.label || ''} ${cmd.group || ''} ${cmd.keywords || ''}`.toLowerCase();
+    return q.split(/\s+/).every((part) => hay.includes(part));
+  });
+}
+
 module.exports = {
   formatDuration,
   formatTimeCode,
@@ -145,4 +243,10 @@ module.exports = {
   parseYtDlpProgress,
   sanitizeFileName,
   formatBytes,
+  parseTimestampSeconds,
+  parseLinkSegments,
+  parseDescriptionChapters,
+  formatSleepCountdown,
+  filterPaletteCommands,
 };
+

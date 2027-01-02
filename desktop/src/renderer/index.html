@@ -123,6 +123,7 @@
                   <div class="spinner"></div>
                   <span id="playerLoadingText">Resolving stream with yt-dlp...</span>
                 </div>
+                <div id="speedBoostPill" class="speed-boost-pill hidden" aria-live="polite">2x »</div>
                 <div id="sponsorToast" class="sponsor-toast hidden">
                   <span id="sponsorToastText">Skipped sponsor segment</span>
                   <button id="sponsorUndoBtn" type="button" class="toast-action">Undo</button>
@@ -138,16 +139,17 @@
                   </div>
                   <div class="controls-row">
                     <div class="controls-left">
-                      <button id="btnPlayPause" class="ctrl-btn" type="button" title="Play / Pause (Space)">▶</button>
-                      <button id="btnBack10" class="ctrl-btn" type="button" title="Back 10s (J)">-10</button>
-                      <button id="btnFwd10" class="ctrl-btn" type="button" title="Forward 10s (L)">+10</button>
+                      <button id="btnPlayPause" class="ctrl-btn" type="button" title="Play / Pause (Space / K)">▶</button>
+                      <button id="btnBack10" class="ctrl-btn" type="button" title="Back 10s (J / ←)">-10</button>
+                      <button id="btnFwd10" class="ctrl-btn" type="button" title="Forward 10s (L / →)">+10</button>
+                      <button id="btnNextVideo" class="ctrl-btn" type="button" title="Next Video (N)">⏭</button>
                       <button id="btnMute" class="ctrl-btn" type="button" title="Mute (M)">🔊</button>
                       <input id="volumeSlider" type="range" min="0" max="1" step="0.05" value="1" class="vol-slider" aria-label="Volume">
                       <span id="timeDisplay" class="time-display">0:00 / 0:00</span>
                     </div>
                     <div class="controls-right">
                       <select id="qualitySelect" class="ctrl-select" aria-label="Video quality" title="Video quality"></select>
-                      <select id="speedSelect" class="ctrl-select" aria-label="Playback speed" title="Playback speed">
+                      <select id="speedSelect" class="ctrl-select" aria-label="Playback speed" title="Playback speed (Shift+< / Shift+>)">
                         <option value="0.5">0.5x</option>
                         <option value="0.75">0.75x</option>
                         <option value="1" selected>1x</option>
@@ -157,7 +159,8 @@
                         <option value="2">2x</option>
                       </select>
                       <button id="btnAudioMode" class="ctrl-btn" type="button" title="Audio Only Mode">♪</button>
-                      <button id="btnPip" class="ctrl-btn" type="button" title="Picture-in-Picture">PiP</button>
+                      <button id="btnPip" class="ctrl-btn" type="button" title="Picture-in-Picture (I)">PiP</button>
+                      <button id="btnTheater" class="ctrl-btn" type="button" title="Theatre Mode (T)">▭</button>
                       <button id="btnMinimize" class="ctrl-btn" type="button" title="Minimize to Mini-Player">▁</button>
                       <button id="btnFullscreen" class="ctrl-btn" type="button" title="Fullscreen (F)">⛶</button>
                     </div>
@@ -183,6 +186,7 @@
                     <button id="btnWatchLater" type="button" class="pill-btn">Save</button>
                     <button id="btnPlaylist" type="button" class="pill-btn">+ Playlist</button>
                     <button id="btnLoop" type="button" class="pill-btn">Loop</button>
+                    <button id="btnSleepTimer" type="button" class="pill-btn">Sleep</button>
                     <button id="btnDownload" type="button" class="pill-btn primary-soft">Download</button>
                     <button id="btnSwitchEngine" type="button" class="pill-btn">Use yt-dlp</button>
                     <button id="btnOpenBrowser" type="button" class="pill-btn">Browser</button>
@@ -195,11 +199,22 @@
                   <p id="descriptionText"></p>
                   <button id="descToggleBtn" type="button" class="text-btn">Show more</button>
                 </div>
+
+                <div id="commentsCard" class="desc-card comments-card hidden">
+                  <div class="comments-header">
+                    <strong id="commentsTitle">Comments</strong>
+                    <button id="btnLoadComments" type="button" class="text-btn">Load comments</button>
+                  </div>
+                  <div id="commentsList" class="comments-list hidden"></div>
+                </div>
               </div>
             </div>
 
             <aside class="player-side">
-              <div class="side-heading">Up Next</div>
+              <div class="side-heading-row">
+                <div class="side-heading">Up Next</div>
+                <label class="autoplay-toggle"><input id="autoPlayNextCheck" type="checkbox" checked> <span>Auto-play</span></label>
+              </div>
               <div id="relatedList" class="related-list"></div>
             </aside>
           </div>
@@ -292,6 +307,29 @@
       <button type="button" id="cookieCancelBtn" class="pill-btn">Cancel</button>
       <button type="button" id="cookieSaveBtn" class="pill-btn primary">Save &amp; Sign In</button>
     </div>
+  </dialog>
+
+  <!-- Sleep Timer Dialog -->
+  <dialog id="sleepDialog" closedby="any" aria-labelledby="sleepDialogTitle">
+    <h1 id="sleepDialogTitle" class="dialog-title">Sleep Timer</h1>
+    <div class="muted-small dialog-sub">Pause playback automatically after the chosen time.</div>
+    <div class="sleep-grid">
+      <button type="button" class="pill-btn" data-sleep-mins="15">15 min</button>
+      <button type="button" class="pill-btn" data-sleep-mins="30">30 min</button>
+      <button type="button" class="pill-btn" data-sleep-mins="45">45 min</button>
+      <button type="button" class="pill-btn" data-sleep-mins="60">60 min</button>
+      <button type="button" class="pill-btn" data-sleep-mins="end">End of video</button>
+      <button type="button" class="pill-btn danger" data-sleep-mins="0">Turn off</button>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="sleepCloseBtn" class="pill-btn">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Command Palette Dialog (Ctrl+K) -->
+  <dialog id="commandPaletteDialog" class="palette-dialog" closedby="any" aria-label="Command palette">
+    <input id="paletteInput" type="search" class="palette-input" placeholder="Type a command, view, engine, or theme... (Ctrl+K)" autocomplete="off">
+    <div id="paletteResults" class="palette-results"></div>
   </dialog>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

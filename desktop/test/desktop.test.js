@@ -342,3 +342,47 @@ test('NewPipeClient handles NDJSON responses and defaults streamEngine to auto',
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'newpipe-bridge', 'src', 'main', 'java', 'io', 'github', 'ytfloss', 'bridge', 'NewPipeBridge.java')));
 });
 
+test('rich text links, timestamps, auto-chapters, sleep countdown, and command palette helpers work safely', () => {
+  const {
+    parseTimestampSeconds,
+    parseLinkSegments,
+    parseDescriptionChapters,
+    formatSleepCountdown,
+    filterPaletteCommands,
+  } = require('../src/main/formatters');
+
+  assert.equal(parseTimestampSeconds('0:00'), 0);
+  assert.equal(parseTimestampSeconds('1:35'), 95);
+  assert.equal(parseTimestampSeconds('1:02:05'), 3725);
+  assert.equal(parseTimestampSeconds('1:65'), null);
+  assert.equal(parseTimestampSeconds('abc'), null);
+
+  const segs = parseLinkSegments('See https://example.com/a, skip https://example.com/cut... jump 1:20 or 99:00.', 600);
+  const urlSegs = segs.filter((s) => s.type === 'url');
+  const timeSegs = segs.filter((s) => s.type === 'time');
+  assert.equal(urlSegs.length, 1);
+  assert.equal(urlSegs[0].value, 'https://example.com/a');
+  assert.equal(timeSegs.length, 1);
+  assert.equal(timeSegs[0].seconds, 80);
+
+  const chapters = parseDescriptionChapters('0:00 Intro\n1:45 - Setup\nDemo 4:10\n99:00 Out of range', 600);
+  assert.equal(chapters.length, 3);
+  assert.deepEqual(chapters.map((c) => c.start), [0, 105, 250]);
+  assert.equal(chapters[0].title, 'Intro');
+  assert.equal(chapters[1].title, 'Setup');
+  assert.equal(chapters[2].title, 'Demo');
+  assert.equal(parseDescriptionChapters('0:00 One\n1:00 Two').length, 0);
+
+  assert.equal(formatSleepCountdown(125000), '2:05');
+  assert.equal(formatSleepCountdown(0), '');
+
+  const cmds = [
+    { label: 'Toggle Theatre Mode', group: 'Player', keywords: 'wide T' },
+    { label: 'Engine: NewPipe Extractor', group: 'Streaming', keywords: 'java' },
+  ];
+  assert.equal(filterPaletteCommands(cmds, 'theatre wide').length, 1);
+  assert.equal(filterPaletteCommands(cmds, 'newpipe').length, 1);
+  assert.equal(filterPaletteCommands(cmds, 'nonexistent').length, 0);
+});
+
+

@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.net.Uri
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -45,6 +47,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Bedtime
@@ -110,7 +114,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -316,7 +326,17 @@ fun PlayerScreen(
     val bestAudioUrl = remember(details) {
         details?.audioStreams?.filter { !it.isHls && !it.isDash }?.maxByOrNull { it.bitrateKbps }?.url
     }
-    val chapters = details?.chapters.orEmpty()
+    val chapters = remember(details?.chapters, details?.description, details?.durationSeconds) {
+        val explicit = details?.chapters.orEmpty()
+        if (explicit.isNotEmpty()) {
+            explicit
+        } else {
+            UserControlHelpers.parseDescriptionChapters(
+                description = details?.description.orEmpty(),
+                durationSeconds = details?.durationSeconds ?: 0L,
+            )
+        }
+    }
     val relatedVideos = remember(details?.relatedVideos) {
         details?.relatedVideos.orEmpty().distinctBy { it.id }
     }
@@ -1367,8 +1387,20 @@ fun PlayerScreen(
                     }.joinToString(" • ")
                     Text(stats, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     AnimatedVisibility(visible = descriptionExpanded && !details?.description.isNullOrBlank()) {
+                        val descText = details?.description.orEmpty()
+                        val richDesc = rememberRichLinkedText(
+                            text = descText,
+                            maxDurationSeconds = details?.durationSeconds ?: 0L,
+                            onTimestampClick = { sec ->
+                                if (isLive && !isLiveSeekable) {
+                                    gestureHudText = "DVR off for this live stream"
+                                } else {
+                                    exoPlayer.seekTo(sec * 1000L)
+                                }
+                            },
+                        )
                         Text(
-                            text = details?.description.orEmpty(),
+                            text = richDesc,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                             modifier = Modifier.padding(top = 10.dp),
@@ -1630,16 +1662,119 @@ fun PlayerScreen(
                     comments.isEmpty() -> Text("No comments found or comments are disabled.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                         items(comments) { c ->
+                            var expanded by remember(c) { mutableStateOf(false) }
+                            var hasOverflow by remember(c) { mutableStateOf(false) }
+                            val richComment = rememberRichLinkedText(
+                                text = c.text,
+                                maxDurationSeconds = details?.durationSeconds ?: 0L,
+                                onTimestampClick = { sec ->
+                                    showCommentsSheet = false
+                                    if (isLive && !isLiveSeekable) {
+                                        gestureHudText = "DVR off for this live stream"
+                                    } else {
+                                        exoPlayer.seekTo(sec * 1000L)
+                                    }
+                                },
+                            )
                             Row(verticalAlignment = Alignment.Top) {
                                 ChannelAvatar(url = c.authorAvatarUrl, name = c.author, size = 34.dp)
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    if (c.isPinned) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                                            Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Pinned", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                     Text("${c.author} • ${c.publishedText}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(Modifier.height(3.dp))
-                                    Text(c.text, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = richComment,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = if (expanded) Int.MAX_VALUE else 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                        onTextLayout = { if (it.hasVisualOverflow) hasOverflow = true },
+                                    )
+                                    if (hasOverflow) {
+                                        Text(
+                                            text = if (expanded) "Show less" else "Read more",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clickable { expanded = !expanded }
+                                                .padding(vertical = 4.dp),
+                                        )
+                                    }
+                                    if (c.likeCount > 0L || c.isHearted) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                                            if (c.likeCount > 0L) {
+                                                Icon(Icons.Outlined.ThumbUp, contentDescription = "Likes", modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(Formatters.formatCount(c.likeCount), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            if (c.isHearted) {
+                                                Spacer(Modifier.width(10.dp))
+                                                Icon(Icons.Filled.Favorite, contentDescription = "Hearted by creator", modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberRichLinkedText(
+    text: String,
+    maxDurationSeconds: Long,
+    onTimestampClick: (Long) -> Unit,
+): AnnotatedString {
+    val context = LocalContext.current
+    val linkColor = MaterialTheme.colorScheme.primary
+    return remember(text, maxDurationSeconds, linkColor) {
+        val spans = UserControlHelpers.findRichTextSpans(text, maxDurationSeconds)
+        if (spans.isEmpty()) return@remember AnnotatedString(text)
+        val styles = TextLinkStyles(
+            style = SpanStyle(
+                color = linkColor,
+                fontWeight = FontWeight.Medium,
+                textDecoration = TextDecoration.None,
+            ),
+        )
+        buildAnnotatedString {
+            append(text)
+            for (span in spans) {
+                when (span.kind) {
+                    UserControlHelpers.RichSpanKind.URL -> {
+                        addLink(
+                            LinkAnnotation.Clickable("url", styles) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(span.value))
+                                            .addCategory(Intent.CATEGORY_BROWSABLE),
+                                    )
+                                }.onFailure {
+                                    Toast.makeText(context, "No app available to open link", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            start = span.start,
+                            end = span.end,
+                        )
+                    }
+                    UserControlHelpers.RichSpanKind.TIMESTAMP -> {
+                        addLink(
+                            LinkAnnotation.Clickable("ts", styles) {
+                                onTimestampClick(span.timestampSeconds)
+                            },
+                            start = span.start,
+                            end = span.end,
+                        )
                     }
                 }
             }

@@ -23,7 +23,7 @@
   };
 
   const state = {
-    version: '0.3.28',
+    version: '0.3.30',
     themes: [],
     data: null,
     account: null,
@@ -32,6 +32,7 @@
     currentView: 'home',
     activeCategory: 'for_you',
     feedVideos: [],
+    upNextList: [],
     currentVideo: null,
     currentStream: null,
     sponsorSegments: [],
@@ -39,6 +40,20 @@
     lastSkipFrom: null,
     rydVotes: null,
     audioOnly: false,
+    theaterMode: false,
+    commentsLoadedFor: null,
+    prefetchedId: null,
+    prefetchedStream: null,
+    prefetchStartedFor: null,
+    streamRetriedFor: null,
+    speedBoostActive: false,
+    speedBeforeBoost: 1,
+    holdSpaceTimer: null,
+    holdMouseTimer: null,
+    ignoreNextVideoClick: false,
+    sleepEndMs: 0,
+    sleepEndOfVideo: false,
+    sleepInterval: null,
     controlsTimer: null,
     suggestTimer: null,
     dlTargetVideo: null,
@@ -99,6 +114,119 @@
     if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
     const m = raw.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : '';
+  }
+
+  const URL_RE = /https?:\/\/\S+/g;
+  const TIMESTAMP_RE = /(?<![\d:.])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])/g;
+
+  function parseTimestampSeconds(token) {
+    const parts = String(token || '').trim().split(':');
+    if (parts.length < 2 || parts.length > 3) return null;
+    if (!parts.every((p) => /^\d+$/.test(p))) return null;
+    const nums = parts.map(Number);
+    const sec = nums[nums.length - 1];
+    const min = nums[nums.length - 2];
+    if (sec < 0 || sec > 59) return null;
+    if (parts.length === 3 && (min < 0 || min > 59)) return null;
+    return nums.reduce((acc, n) => acc * 60 + n, 0);
+  }
+
+  function parseLinkSegments(text, maxDurationSeconds = 0) {
+    const raw = String(text || '');
+    if (!raw) return [];
+    const hits = [];
+    const urlRanges = [];
+    for (const m of raw.matchAll(URL_RE)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      urlRanges.push([start, end]);
+      if (m[0].endsWith('...') || m[0].endsWith('…')) continue;
+      const clean = m[0].replace(/[.,)\];:!?"']+$/, '');
+      if (clean.length <= 8 || !/^https?:\/\//i.test(clean)) continue;
+      hits.push({ start, end: start + clean.length, type: 'url', value: clean });
+    }
+    for (const m of raw.matchAll(TIMESTAMP_RE)) {
+      const start = m.index;
+      if (urlRanges.some(([s, e]) => start >= s && start < e)) continue;
+      const sec = parseTimestampSeconds(m[0]);
+      if (sec === null) continue;
+      if (maxDurationSeconds > 0 && sec > maxDurationSeconds) continue;
+      hits.push({ start, end: start + m[0].length, type: 'time', value: m[0], seconds: sec });
+    }
+    hits.sort((a, b) => a.start - b.start);
+    const out = [];
+    let cursor = 0;
+    for (const h of hits) {
+      if (h.start < cursor) continue;
+      if (h.start > cursor) out.push({ type: 'text', value: raw.slice(cursor, h.start) });
+      out.push(h.type === 'time' ? { type: 'time', value: h.value, seconds: h.seconds } : { type: 'url', value: h.value });
+      cursor = h.end;
+    }
+    if (cursor < raw.length) out.push({ type: 'text', value: raw.slice(cursor) });
+    return out;
+  }
+
+  function parseDescriptionChapters(description, durationSeconds = 0) {
+    const text = String(description || '');
+    if (!text.trim()) return [];
+    const map = new Map();
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const m = line.match(/(?<![\d:.])(?:\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])/);
+      if (!m) continue;
+      const sec = parseTimestampSeconds(m[0]);
+      if (sec === null || map.has(sec)) continue;
+      if (durationSeconds > 0 && sec > durationSeconds) continue;
+      const before = line.slice(0, m.index).replace(/^[\s\-–—|•:(\[]+|[\s\-–—|•:(\[]+$/g, '');
+      const after = line.slice(m.index + m[0].length).replace(/^[\s\-–—|•:)\]]+|[\s\-–—|•:)\]]+$/g, '');
+      const title = (after && before.length <= 3 ? after : before && !after ? before : after || before || `Chapter ${map.size + 1}`).slice(0, 80);
+      map.set(sec, { title, start: sec, end: 0 });
+    }
+    return map.size >= 3 ? Array.from(map.values()).sort((a, b) => a.start - b.start) : [];
+  }
+
+  function appendRichText(container, text, maxDurationSeconds, onTimestampClick) {
+    clear(container);
+    const segments = parseLinkSegments(text, maxDurationSeconds);
+    for (const seg of segments) {
+      if (seg.type === 'text') {
+        container.appendChild(document.createTextNode(seg.value));
+      } else if (seg.type === 'time') {
+        container.appendChild(el('button', {
+          type: 'button',
+          class: 'rich-ts',
+          text: seg.value,
+          onClick: () => onTimestampClick(seg.seconds),
+        }));
+      } else if (seg.type === 'url') {
+        container.appendChild(el('a', {
+          href: seg.value,
+          class: 'rich-link',
+          text: seg.value,
+          onClick: (e) => {
+            e.preventDefault();
+            api.openExternal(seg.value);
+          },
+        }));
+      }
+    }
+  }
+
+  function formatSleepCountdown(remainingMs) {
+    const ms = Number(remainingMs) || 0;
+    if (ms <= 0) return '';
+    const total = Math.floor(ms / 1000);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function filterPaletteCommands(commands, query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return commands;
+    return commands.filter((c) => {
+      const hay = `${c.label || ''} ${c.group || ''} ${c.keywords || ''}`.toLowerCase();
+      return q.split(/\s+/).every((part) => hay.includes(part));
+    });
   }
 
   function showToast(msg) {
@@ -481,7 +609,7 @@
     qs('categoryBar').classList.add('hidden');
     qs('sectionHeader').classList.remove('hidden');
     renderSectionHeader(`Search: "${q}"`);
-    setFeedStatus('Searching YouTube via yt-dlp...');
+    setFeedStatus('Searching YouTube...');
     clear(qs('videoGrid'));
     try {
       const results = await api.search(q, 24);
@@ -556,6 +684,7 @@
     const list = qs('relatedList');
     clear(list);
     const candidates = (state.feedVideos || []).filter((v) => v.id !== currentId).slice(0, 14);
+    state.upNextList = candidates;
     for (const v of candidates) {
       list.appendChild(el('div', {
         class: 'related-card',
@@ -583,6 +712,9 @@
     state.skippedUuids = new Set();
     state.rydVotes = null;
     state.audioOnly = false;
+    state.commentsLoadedFor = null;
+    state.prefetchStartedFor = null;
+    state.streamRetriedFor = null;
     state.lastProgressSaveTs = 0;
 
     state.currentView = 'player';
@@ -603,6 +735,11 @@
     qs('playerSubs').textContent = '';
     qs('chapterStrip').classList.add('hidden');
     qs('descriptionCard').classList.add('hidden');
+    qs('commentsCard').classList.add('hidden');
+    qs('commentsList').classList.add('hidden');
+    clear(qs('commentsList'));
+    qs('commentsTitle').textContent = 'Comments';
+    qs('btnLoadComments').textContent = 'Load comments';
     qs('dislikePill').classList.add('hidden');
     clear(qs('sponsorMarkers'));
     clear(qs('qualitySelect'));
@@ -615,8 +752,17 @@
     videoEl.load();
 
     try {
+      const usePrefetched = !overrideEngine && state.prefetchedId === video.id && state.prefetchedStream;
+      const streamPromise = usePrefetched
+        ? Promise.resolve(state.prefetchedStream)
+        : api.getStreamInfo(video.url || video.id, overrideEngine);
+      if (usePrefetched) {
+        state.prefetchedId = null;
+        state.prefetchedStream = null;
+      }
+
       const [info, sponsor, ryd] = await Promise.all([
-        api.getStreamInfo(video.url || video.id, overrideEngine),
+        streamPromise,
         api.getSponsorSegments(video.id).catch(() => []),
         state.data.settings.showRydDislikes ? api.getRydVotes(video.id).catch(() => null) : Promise.resolve(null),
       ]);
@@ -656,15 +802,22 @@
       }
 
       if (info.description) {
-        qs('descriptionText').textContent = info.description;
+        appendRichText(qs('descriptionText'), info.description, info.durationSeconds || 0, (sec) => {
+          videoEl.currentTime = sec;
+          videoEl.play().catch(() => {});
+        });
         qs('descriptionCard').classList.remove('hidden', 'expanded');
         qs('descToggleBtn').textContent = 'Show more';
       }
+      qs('commentsCard').classList.remove('hidden');
 
-      if (info.chapters && info.chapters.length > 0) {
+      const effectiveChapters = (info.chapters && info.chapters.length > 0)
+        ? info.chapters
+        : parseDescriptionChapters(info.description || '', info.durationSeconds || 0);
+      if (effectiveChapters.length > 0) {
         const chBar = qs('chapterStrip');
         clear(chBar);
-        for (const ch of info.chapters) {
+        for (const ch of effectiveChapters) {
           chBar.appendChild(el('button', {
             type: 'button',
             class: 'chip',
@@ -1249,18 +1402,244 @@
       if (videoEl.paused) videoEl.play().catch(() => {});
       else videoEl.pause();
     };
+    const startSpeedBoost = () => {
+      if (!videoEl.src || videoEl.paused || state.speedBoostActive) return;
+      state.speedBoostActive = true;
+      state.speedBeforeBoost = videoEl.playbackRate || 1;
+      videoEl.playbackRate = 2;
+      qs('speedBoostPill').classList.remove('hidden');
+    };
+    const stopSpeedBoost = () => {
+      clearTimeout(state.holdSpaceTimer);
+      state.holdSpaceTimer = null;
+      clearTimeout(state.holdMouseTimer);
+      state.holdMouseTimer = null;
+      if (!state.speedBoostActive) return;
+      state.speedBoostActive = false;
+      videoEl.playbackRate = state.speedBeforeBoost || Number(qs('speedSelect').value) || 1;
+      qs('speedBoostPill').classList.add('hidden');
+    };
+
+    const playNextVideo = () => {
+      const next = (state.upNextList || [])[0];
+      if (!next) {
+        showToast('No Up Next video available');
+        return;
+      }
+      openPlayer(next);
+    };
+
+    const toggleTheaterMode = () => {
+      state.theaterMode = !state.theaterMode;
+      const layout = document.querySelector('.player-layout');
+      if (layout) layout.classList.toggle('theater', state.theaterMode);
+      showToast(state.theaterMode ? 'Theatre mode on' : 'Theatre mode off');
+    };
+
+    const updateSleepButton = () => {
+      const btn = qs('btnSleepTimer');
+      if (!btn) return;
+      if (state.sleepEndOfVideo) {
+        btn.textContent = 'Sleep: End';
+        btn.classList.add('active');
+      } else if (state.sleepEndMs > 0) {
+        const label = formatSleepCountdown(state.sleepEndMs - Date.now());
+        btn.textContent = label ? `Sleep ${label}` : 'Sleep';
+        btn.classList.toggle('active', Boolean(label));
+      } else {
+        btn.textContent = 'Sleep';
+        btn.classList.remove('active');
+      }
+    };
+
+    const setSleepTimer = (mode) => {
+      clearInterval(state.sleepInterval);
+      state.sleepInterval = null;
+      state.sleepEndMs = 0;
+      state.sleepEndOfVideo = false;
+      if (mode === 'end') {
+        state.sleepEndOfVideo = true;
+        showToast('Sleep timer: pause at end of video');
+      } else {
+        const mins = Number(mode) || 0;
+        if (mins > 0) {
+          state.sleepEndMs = Date.now() + mins * 60 * 1000;
+          state.sleepInterval = setInterval(() => {
+            if (state.sleepEndMs <= Date.now()) {
+              videoEl.pause();
+              setSleepTimer(0);
+              showToast('Sleep timer ended — playback paused');
+            } else {
+              updateSleepButton();
+            }
+          }, 1000);
+          showToast(`Sleep timer set for ${mins} min`);
+        } else {
+          showToast('Sleep timer off');
+        }
+      }
+      updateSleepButton();
+    };
+
+    const loadCommentsForCurrentVideo = async () => {
+      if (!state.currentVideo) return;
+      const targetId = state.currentVideo.id;
+      const listEl = qs('commentsList');
+      qs('btnLoadComments').textContent = 'Loading...';
+      listEl.classList.remove('hidden');
+      clear(listEl);
+      try {
+        const comments = await api.getComments(state.currentVideo.url || targetId);
+        if (!state.currentVideo || state.currentVideo.id !== targetId) return;
+        state.commentsLoadedFor = targetId;
+        qs('commentsTitle').textContent = comments && comments.length ? `Comments (${comments.length})` : 'Comments';
+        qs('btnLoadComments').textContent = 'Refresh';
+        if (!comments || comments.length === 0) {
+          listEl.appendChild(el('div', { class: 'muted-small', text: 'No comments found or comments are disabled.' }));
+          return;
+        }
+        for (const c of comments) {
+          const textNode = el('p', { class: 'comment-text' });
+          appendRichText(textNode, c.text || '', state.currentStream?.durationSeconds || 0, (sec) => {
+            videoEl.currentTime = sec;
+            videoEl.play().catch(() => {});
+            stage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+          listEl.appendChild(el('div', { class: 'comment-row' },
+            el('div', { class: 'avatar-circle', text: (c.author || 'U').replace(/^@/, '').slice(0, 1).toUpperCase() }),
+            el('div', { class: 'comment-body' },
+              el('div', { class: 'comment-meta' },
+                c.isPinned ? el('span', { class: 'comment-badge', text: 'Pinned' }) : null,
+                el('strong', { text: c.author || 'Viewer' }),
+                c.publishedText ? el('span', { text: c.publishedText }) : null,
+                c.likeCount > 0 ? el('span', { text: `👍 ${fmtCount(c.likeCount)}` }) : null,
+                c.isHearted ? el('span', { class: 'comment-badge heart', text: '♥ Creator' }) : null,
+              ),
+              textNode,
+            ),
+          ));
+        }
+      } catch (err) {
+        qs('btnLoadComments').textContent = 'Retry';
+        listEl.appendChild(el('div', { class: 'muted-small', text: `Could not load comments: ${err.message}` }));
+      }
+    };
+
+    const getPaletteCommands = () => {
+      const cmds = [
+        { label: 'Go to Home', group: 'Navigate', keywords: 'feed videos', run: () => navigate('home') },
+        { label: 'Go to Subscriptions', group: 'Navigate', keywords: 'channels', run: () => navigate('subscriptions') },
+        { label: 'Go to Playlists', group: 'Navigate', keywords: 'library', run: () => navigate('playlists') },
+        { label: 'Go to Watch Later', group: 'Navigate', keywords: 'saved queue', run: () => navigate('watch_later') },
+        { label: 'Go to History', group: 'Navigate', keywords: 'watched', run: () => navigate('history') },
+        { label: 'Go to Downloads', group: 'Navigate', keywords: 'offline mp4 mp3', run: () => navigate('downloads') },
+        { label: 'Go to Taste Profile', group: 'Navigate', keywords: 'recommendations', run: () => navigate('profile') },
+        { label: 'Go to Account', group: 'Navigate', keywords: 'sign in login sync', run: () => navigate('account') },
+        { label: 'Go to Settings', group: 'Navigate', keywords: 'themes preferences', run: () => navigate('settings') },
+        { label: 'Engine: Auto (NewPipe → yt-dlp)', group: 'Streaming', keywords: 'source fallback', run: async () => { state.data.settings = await api.updateSettings({ streamEngine: 'auto' }); showToast('Streaming source: Auto'); } },
+        { label: 'Engine: NewPipe Extractor', group: 'Streaming', keywords: 'source java', run: async () => { state.data.settings = await api.updateSettings({ streamEngine: 'newpipe' }); showToast('Streaming source: NewPipe'); } },
+        { label: 'Engine: yt-dlp Engine', group: 'Streaming', keywords: 'source python', run: async () => { state.data.settings = await api.updateSettings({ streamEngine: 'ytdlp' }); showToast('Streaming source: yt-dlp'); } },
+      ];
+      if (videoEl.src) {
+        cmds.push(
+          { label: videoEl.paused ? 'Play Video' : 'Pause Video', group: 'Player', keywords: 'space', run: togglePlay },
+          { label: 'Toggle Theatre Mode', group: 'Player', keywords: 'wide T', run: toggleTheaterMode },
+          { label: 'Next Video (Up Next)', group: 'Player', keywords: 'skip N', run: playNextVideo },
+          { label: 'Toggle Audio-Only Mode', group: 'Player', keywords: 'music sound', run: () => qs('btnAudioMode').click() },
+          { label: 'Toggle Loop', group: 'Player', keywords: 'repeat', run: () => qs('btnLoop').click() },
+          { label: 'Open Sleep Timer', group: 'Player', keywords: 'bedtime pause', run: () => qs('sleepDialog').showModal() },
+          { label: 'Download Current Video', group: 'Player', keywords: 'save offline', run: () => qs('btnDownload').click() },
+        );
+      }
+      for (const t of (state.themes || [])) {
+        cmds.push({
+          label: `Theme: ${t.label}`,
+          group: 'Theme',
+          keywords: t.isLight ? 'light' : 'dark',
+          run: async () => {
+            state.data.settings = await api.updateSettings({ themeId: t.id });
+            applyTheme(t.id);
+            showToast(`Theme: ${t.label}`);
+          },
+        });
+      }
+      return cmds;
+    };
+
+    const renderPalette = (query) => {
+      const box = qs('paletteResults');
+      clear(box);
+      const matches = filterPaletteCommands(getPaletteCommands(), query).slice(0, 24);
+      if (!matches.length) {
+        box.appendChild(el('div', { class: 'muted-small', style: { padding: '14px' }, text: 'No matching commands.' }));
+        return;
+      }
+      matches.forEach((cmd, idx) => {
+        box.appendChild(el('button', {
+          type: 'button',
+          class: `palette-item${idx === 0 ? ' active' : ''}`,
+          onClick: () => {
+            qs('commandPaletteDialog').close();
+            cmd.run();
+          },
+        }, el('span', { text: cmd.label }), el('span', { class: 'palette-group', text: cmd.group })));
+      });
+    };
+
     qs('btnPlayPause').addEventListener('click', togglePlay);
     qs('miniPlayPause').addEventListener('click', togglePlay);
-    videoEl.addEventListener('click', togglePlay);
+    videoEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !videoEl.src) return;
+      state.ignoreNextVideoClick = false;
+      clearTimeout(state.holdMouseTimer);
+      state.holdMouseTimer = setTimeout(() => {
+        state.ignoreNextVideoClick = true;
+        startSpeedBoost();
+      }, 320);
+    });
+    window.addEventListener('mouseup', stopSpeedBoost);
+    videoEl.addEventListener('mouseleave', stopSpeedBoost);
+    videoEl.addEventListener('click', () => {
+      if (state.ignoreNextVideoClick) {
+        state.ignoreNextVideoClick = false;
+        return;
+      }
+      togglePlay();
+    });
     videoEl.addEventListener('play', () => {
       qs('btnPlayPause').textContent = '⏸';
       qs('miniPlayPause').textContent = '⏸';
       pokeControls();
     });
     videoEl.addEventListener('pause', () => {
+      stopSpeedBoost();
       qs('btnPlayPause').textContent = '▶';
       qs('miniPlayPause').textContent = '▶';
       stage.classList.remove('controls-hidden');
+    });
+    videoEl.addEventListener('ended', () => {
+      if (state.sleepEndOfVideo) {
+        setSleepTimer(0);
+        showToast('Sleep timer ended at end of video');
+        return;
+      }
+      if (!videoEl.loop && qs('autoPlayNextCheck')?.checked && state.upNextList.length > 0) {
+        playNextVideo();
+      }
+    });
+    videoEl.addEventListener('error', () => {
+      // Transient stream recovery: resume once from the exact timestamp
+      if (!state.currentVideo || !videoEl.src || state.streamRetriedFor === state.currentVideo.id) return;
+      state.streamRetriedFor = state.currentVideo.id;
+      const resumeAt = videoEl.currentTime || 0;
+      const savedSrc = videoEl.src;
+      showToast('Stream interrupted — resuming...');
+      setTimeout(() => {
+        if (!state.currentVideo || videoEl.src !== savedSrc) return;
+        videoEl.load();
+        if (resumeAt > 1) videoEl.currentTime = resumeAt;
+        videoEl.play().catch(() => {});
+      }, 900);
     });
     videoEl.addEventListener('loadedmetadata', renderSponsorMarkers);
     videoEl.addEventListener('timeupdate', () => {
@@ -1276,6 +1655,20 @@
       if (videoEl.buffered && videoEl.buffered.length > 0 && dur > 0) {
         const bufEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
         qs('scrubBuffered').style.width = `${Math.min(100, (bufEnd / dur) * 100)}%`;
+      }
+
+      // Prefetch top Up Next stream at 80% progress for instant transitions
+      if (dur > 30 && pct >= 80 && state.currentVideo && state.prefetchStartedFor !== state.currentVideo.id && state.upNextList.length > 0) {
+        state.prefetchStartedFor = state.currentVideo.id;
+        const nextVid = state.upNextList[0];
+        if (nextVid && nextVid.id && nextVid.id !== state.prefetchedId) {
+          api.getStreamInfo(nextVid.url || nextVid.id, null).then((stream) => {
+            if (stream) {
+              state.prefetchedId = nextVid.id;
+              state.prefetchedStream = stream;
+            }
+          }).catch(() => {});
+        }
       }
 
       // SponsorBlock auto-skip
@@ -1323,6 +1716,7 @@
 
     qs('btnBack10').addEventListener('click', () => { videoEl.currentTime = Math.max(0, videoEl.currentTime - 10); });
     qs('btnFwd10').addEventListener('click', () => { videoEl.currentTime = Math.min(videoEl.duration || 99999, videoEl.currentTime + 10); });
+    qs('btnNextVideo').addEventListener('click', playNextVideo);
     qs('btnMute').addEventListener('click', () => {
       videoEl.muted = !videoEl.muted;
       qs('btnMute').textContent = videoEl.muted ? '🔇' : '🔊';
@@ -1333,7 +1727,9 @@
       qs('btnMute').textContent = videoEl.muted ? '🔇' : '🔊';
     });
     qs('speedSelect').addEventListener('change', (e) => {
-      videoEl.playbackRate = Number(e.target.value) || 1;
+      const val = Number(e.target.value) || 1;
+      state.speedBeforeBoost = val;
+      videoEl.playbackRate = val;
     });
     qs('qualitySelect').addEventListener('change', async (e) => {
       if (!state.currentStream) return;
@@ -1372,6 +1768,7 @@
         showToast('Picture-in-Picture unavailable');
       }
     });
+    qs('btnTheater').addEventListener('click', toggleTheaterMode);
     qs('btnFullscreen').addEventListener('click', () => {
       if (document.fullscreenElement) document.exitFullscreen();
       else stage.requestFullscreen().catch(() => {});
@@ -1415,6 +1812,7 @@
       videoEl.loop = !videoEl.loop;
       updatePlayerActionStates();
     });
+    qs('btnSleepTimer').addEventListener('click', () => qs('sleepDialog').showModal());
     qs('btnDownload').addEventListener('click', () => {
       if (state.currentVideo) openDownloadDialog(state.currentVideo);
     });
@@ -1436,6 +1834,25 @@
       const card = qs('descriptionCard');
       card.classList.toggle('expanded');
       qs('descToggleBtn').textContent = card.classList.contains('expanded') ? 'Show less' : 'Show more';
+    });
+    qs('btnLoadComments').addEventListener('click', loadCommentsForCurrentVideo);
+
+    // Sleep Timer Dialog
+    document.querySelectorAll('[data-sleep-mins]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setSleepTimer(btn.dataset.sleepMins);
+        qs('sleepDialog').close();
+      });
+    });
+    qs('sleepCloseBtn').addEventListener('click', () => qs('sleepDialog').close());
+
+    // Command Palette Dialog
+    qs('paletteInput').addEventListener('input', (e) => renderPalette(e.target.value));
+    qs('paletteInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const first = qs('paletteResults').querySelector('.palette-item');
+        if (first) first.click();
+      }
     });
 
     // Download Dialog
@@ -1516,23 +1933,106 @@
       if (state.currentView === 'account') renderAccountPanel();
     });
 
-    // Keyboard shortcuts
+    // Global & player keyboard shortcuts (inspired by BloodyTube)
     document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const dlg = qs('commandPaletteDialog');
+        if (dlg.open) {
+          dlg.close();
+        } else {
+          qs('paletteInput').value = '';
+          renderPalette('');
+          dlg.showModal();
+          qs('paletteInput').focus();
+        }
+        return;
+      }
+
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        qs('searchInput').focus();
+        qs('searchInput').select();
+        return;
+      }
+
       if (!videoEl.src) return;
-      if (e.code === 'Space' || e.key === 'k' || e.key === 'K') {
+
+      if (e.code === 'Space') {
+        if (['BUTTON', 'A'].includes(document.activeElement?.tagName)) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        clearTimeout(state.holdSpaceTimer);
+        state.holdSpaceTimer = setTimeout(startSpeedBoost, 320);
+      } else if (e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         togglePlay();
-      } else if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowLeft') {
+      } else if (e.key === 'j' || e.key === 'J') {
         videoEl.currentTime = Math.max(0, videoEl.currentTime - 10);
-      } else if (e.key === 'l' || e.key === 'L' || e.key === 'ArrowRight') {
+      } else if (e.key === 'l' || e.key === 'L') {
         videoEl.currentTime = Math.min(videoEl.duration || 99999, videoEl.currentTime + 10);
+      } else if (e.key === 'ArrowLeft') {
+        videoEl.currentTime = Math.max(0, videoEl.currentTime - 5);
+      } else if (e.key === 'ArrowRight') {
+        videoEl.currentTime = Math.min(videoEl.duration || 99999, videoEl.currentTime + 5);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        videoEl.volume = Math.min(1, Number((videoEl.volume + 0.05).toFixed(2)));
+        videoEl.muted = false;
+        qs('volumeSlider').value = String(videoEl.volume);
+        qs('btnMute').textContent = '🔊';
+        showToast(`Volume ${Math.round(videoEl.volume * 100)}%`);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        videoEl.volume = Math.max(0, Number((videoEl.volume - 0.05).toFixed(2)));
+        videoEl.muted = videoEl.volume === 0;
+        qs('volumeSlider').value = String(videoEl.volume);
+        qs('btnMute').textContent = videoEl.muted ? '🔇' : '🔊';
+        showToast(`Volume ${Math.round(videoEl.volume * 100)}%`);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        videoEl.currentTime = 0;
+      } else if (e.key === 'End' && Number.isFinite(videoEl.duration)) {
+        e.preventDefault();
+        videoEl.currentTime = Math.max(0, videoEl.duration - 1);
+      } else if (/^[0-9]$/.test(e.key) && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+        videoEl.currentTime = (Number(e.key) / 10) * videoEl.duration;
+      } else if (e.key === '>' || e.key === '.') {
+        const nextSpeed = Math.min(2, Number((videoEl.playbackRate + 0.25).toFixed(2)));
+        videoEl.playbackRate = nextSpeed;
+        state.speedBeforeBoost = nextSpeed;
+        qs('speedSelect').value = String(nextSpeed);
+        showToast(`Speed ${nextSpeed}x`);
+      } else if (e.key === '<' || e.key === ',') {
+        const prevSpeed = Math.max(0.5, Number((videoEl.playbackRate - 0.25).toFixed(2)));
+        videoEl.playbackRate = prevSpeed;
+        state.speedBeforeBoost = prevSpeed;
+        qs('speedSelect').value = String(prevSpeed);
+        showToast(`Speed ${prevSpeed}x`);
       } else if (e.key === 'm' || e.key === 'M') {
         videoEl.muted = !videoEl.muted;
         qs('btnMute').textContent = videoEl.muted ? '🔇' : '🔊';
+      } else if (e.key === 't' || e.key === 'T') {
+        toggleTheaterMode();
+      } else if (e.key === 'n' || e.key === 'N') {
+        playNextVideo();
+      } else if (e.key === 'i' || e.key === 'I') {
+        qs('btnPip').click();
       } else if (e.key === 'f' || e.key === 'F') {
         if (document.fullscreenElement) document.exitFullscreen();
         else stage.requestFullscreen().catch(() => {});
+      }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(document.activeElement?.tagName)) {
+        const wasBoosting = state.speedBoostActive;
+        stopSpeedBoost();
+        if (!wasBoosting && videoEl.src) {
+          togglePlay();
+        }
       }
     });
   }

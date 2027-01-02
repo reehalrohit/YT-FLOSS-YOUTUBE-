@@ -94,6 +94,7 @@ import io.github.ytfloss.ui.screens.TasteProfileScreen
 import io.github.ytfloss.ui.screens.WhyThisVideoSheet
 import io.github.ytfloss.ui.theme.YtFlossTheme
 import io.github.ytfloss.ui.viewmodel.MainViewModel
+import androidx.media3.common.C
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -101,6 +102,7 @@ private const val ACTION_PIP_CONTROL = "io.github.ytfloss.ACTION_PIP_CONTROL"
 private const val EXTRA_PIP_CONTROL = "control"
 private const val PIP_TOGGLE_PLAY = 1
 private const val PIP_SEEK_FORWARD = 2
+private const val PIP_AUDIO_ONLY = 3
 
 private sealed interface SubRoute {
     data object None : SubRoute
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private var signatureValid: Boolean = false
     private var pipReceiverRegistered: Boolean = false
+    private var leftPipToAudio: Boolean = false
 
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -131,6 +134,7 @@ class MainActivity : ComponentActivity() {
             when (intent.getIntExtra(EXTRA_PIP_CONTROL, 0)) {
                 PIP_TOGGLE_PLAY -> viewModel.togglePlayPause()
                 PIP_SEEK_FORWARD -> viewModel.seekBy(10_000L)
+                PIP_AUDIO_ONLY -> switchPipToAudioOnly()
             }
         }
     }
@@ -208,6 +212,12 @@ class MainActivity : ComponentActivity() {
 
     private fun buildPipParams(isPlaying: Boolean, isVideoExpanded: Boolean): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val audioIntent = PendingIntent.getBroadcast(
+            this,
+            PIP_AUDIO_ONLY,
+            Intent(ACTION_PIP_CONTROL).setPackage(packageName).putExtra(EXTRA_PIP_CONTROL, PIP_AUDIO_ONLY),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val toggleIntent = PendingIntent.getBroadcast(
             this,
             PIP_TOGGLE_PLAY,
@@ -219,6 +229,12 @@ class MainActivity : ComponentActivity() {
             PIP_SEEK_FORWARD,
             Intent(ACTION_PIP_CONTROL).setPackage(packageName).putExtra(EXTRA_PIP_CONTROL, PIP_SEEK_FORWARD),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val audioAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.stat_sys_headset),
+            "Audio",
+            "Keep playing audio only in background",
+            audioIntent,
         )
         val playPauseAction = RemoteAction(
             Icon.createWithResource(
@@ -235,13 +251,50 @@ class MainActivity : ComponentActivity() {
             "Seek forward 10 seconds",
             forwardIntent,
         )
+        val maxActions = maxNumPictureInPictureActions
+        val actions = if (maxActions >= 3) {
+            listOf(audioAction, playPauseAction, forwardAction)
+        } else {
+            listOf(playPauseAction, forwardAction).take(maxActions)
+        }
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .setActions(listOf(playPauseAction, forwardAction))
+            .setActions(actions)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(isPlaying && isVideoExpanded)
         }
         return builder.build()
+    }
+
+    private fun switchPipToAudioOnly() {
+        leftPipToAudio = true
+        val params = viewModel.exoPlayer.trackSelectionParameters
+        if (C.TRACK_TYPE_VIDEO !in params.disabledTrackTypes) {
+            viewModel.exoPlayer.trackSelectionParameters = params
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                .build()
+        }
+        if (!viewModel.exoPlayer.playWhenReady) {
+            viewModel.exoPlayer.play()
+        }
+        if (!moveTaskToBack(false)) {
+            finish()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (leftPipToAudio) {
+            leftPipToAudio = false
+            val params = viewModel.exoPlayer.trackSelectionParameters
+            if (C.TRACK_TYPE_VIDEO in params.disabledTrackTypes) {
+                viewModel.exoPlayer.trackSelectionParameters = params
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .build()
+            }
+        }
     }
 
     private fun updatePipParams(isPlaying: Boolean, isVideoExpanded: Boolean) {
@@ -281,7 +334,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (signatureValid && !isInPictureInPictureMode && !viewModel.settings.value.backgroundPlayback) {
+        if (signatureValid && !isInPictureInPictureMode && !leftPipToAudio && !viewModel.settings.value.backgroundPlayback) {
             viewModel.exoPlayer.pause()
         }
     }
