@@ -1484,3 +1484,117 @@ dialog::backdrop {
   color: var(--on-muted);
 }
 
+/* Open-UI Inspired Interactions & Motion */
+#feedView {
+  background-image: linear-gradient(180deg, var(--ambient-tint, transparent) 0%, transparent 280px);
+  transition: background-color 420ms ease, background-image 420ms ease;
+}
+
+.like-pop {
+  animation: ytfloss-like-pop 420ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+@keyframes ytfloss-like-pop {
+  0% { transform: scale(0.86) rotate(-14deg); }
+  45% { transform: scale(1.22) rotate(-8deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+.sound-wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.sound-wave span {
+  display: block;
+  width: 2.5px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.sound-wave.playing span:nth-child(1) { animation: ytfloss-wave 0.8s ease-in-out infinite; }
+.sound-wave.playing span:nth-child(2) { animation: ytfloss-wave 0.65s ease-in-out 0.15s infinite; }
+.sound-wave.playing span:nth-child(3) { animation: ytfloss-wave 0.75s ease-in-out 0.3s infinite; }
+
+@keyframes ytfloss-wave {
+  0%, 100% { height: 4px; }
+  50% { height: 13px; }
+}
+
+.speed-readout {
+  font-size: 36px;
+  font-weight: 800;
+  text-align: center;
+  margin: 8px 0 6px;
+  color: var(--on-bg);
+}
+
+.speed-readout.modified {
+  color: var(--primary);
+}
+
+.speed-ruler-ticks {
+  height: 16px;
+  width: 100%;
+  background-image:
+    repeating-linear-gradient(to right, var(--outline) 0 1px, transparent 1px calc(100% / 30)),
+    repeating-linear-gradient(to right, var(--on-muted) 0 2px, transparent 2px calc(100% / 6));
+  background-size: 100% 50%, 100% 100%;
+  background-position: bottom, bottom;
+  background-repeat: no-repeat;
+  margin-bottom: 4px;
+}
+
+.speed-slider-input {
+  width: 100%;
+  cursor: pointer;
+}
+
+.speed-snap-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.recap-card {
+  border: 1.5px solid var(--primary);
+  background: linear-gradient(135deg, var(--surface-variant), var(--surface-high));
+}
+
+.recap-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.recap-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #feedView,
+  .recap-bar-fill {
+    transition: none;
+  }
+  .like-pop,
+  .sound-wave.playing span {
+    animation: none;
+  }
+  .sound-wave.playing span:nth-child(1) { height: 7px; }
+  .sound-wave.playing span:nth-child(2) { height: 12px; }
+  .sound-wave.playing span:nth-child(3) { height: 8px; }
+}
+
+

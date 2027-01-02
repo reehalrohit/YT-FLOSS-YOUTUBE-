@@ -26,6 +26,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,8 +92,14 @@ fun ChannelScreen(
             }
 
             else -> {
-                val uniqueChannelVideos = androidx.compose.runtime.remember(channel.videos) {
-                    channel.videos.distinctBy { it.id }
+                var sortOrder by androidx.compose.runtime.remember(selectedTab) {
+                    androidx.compose.runtime.mutableStateOf(io.github.ytfloss.data.model.UserControlHelpers.ChannelSortOrder.LATEST)
+                }
+                val uniqueChannelVideos = androidx.compose.runtime.remember(channel.videos, sortOrder) {
+                    io.github.ytfloss.data.model.UserControlHelpers.sortChannelVideos(
+                        channel.videos.distinctBy { it.id },
+                        sortOrder,
+                    )
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -179,6 +187,20 @@ fun ChannelScreen(
                             selectedChip = selectedTab,
                             onChipSelected = onTabSelected,
                         )
+                    }
+
+                    if (selectedTab != "Playlists" && channel.videos.size > 1) {
+                        item(key = "channel_sort_pills") {
+                            FlowFilterChipRow(
+                                chips = io.github.ytfloss.data.model.UserControlHelpers.ChannelSortOrder.entries.map { it.label },
+                                selectedChip = sortOrder.label,
+                                onChipSelected = { label ->
+                                    sortOrder = io.github.ytfloss.data.model.UserControlHelpers.ChannelSortOrder.entries
+                                        .firstOrNull { it.label == label }
+                                        ?: io.github.ytfloss.data.model.UserControlHelpers.ChannelSortOrder.LATEST
+                                },
+                            )
+                        }
                     }
 
                     if (uniqueChannelVideos.isEmpty()) {

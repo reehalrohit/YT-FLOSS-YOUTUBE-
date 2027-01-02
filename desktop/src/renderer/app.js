@@ -23,7 +23,7 @@
   };
 
   const state = {
-    version: '0.3.30',
+    version: '0.3.31',
     themes: [],
     data: null,
     account: null,
@@ -547,23 +547,46 @@
     if (rightEl) hdr.appendChild(rightEl);
   }
 
+  const MOOD_TINTS = {
+    for_you: 'rgba(255, 65, 84, 0.14)',
+    trending: 'rgba(255, 145, 0, 0.14)',
+    music: 'rgba(79, 70, 229, 0.20)',
+    gaming: 'rgba(16, 185, 129, 0.16)',
+    tech: 'rgba(6, 182, 212, 0.16)',
+    live: 'rgba(229, 57, 53, 0.18)',
+    podcasts: 'rgba(147, 51, 234, 0.18)',
+    yt_home: 'rgba(255, 65, 84, 0.14)',
+    yt_subs: 'rgba(59, 130, 246, 0.16)',
+  };
+
   function renderCategories() {
     const bar = qs('categoryBar');
     clear(bar);
     const cats = state.account?.isSignedIn
       ? [{ id: 'yt_home', label: 'YouTube Home' }, { id: 'yt_subs', label: 'Sub Feed' }, ...CATEGORIES]
       : CATEGORIES;
+    const feedView = qs('feedView');
+    if (feedView) {
+      feedView.style.setProperty('--ambient-tint', MOOD_TINTS[state.activeCategory] || 'transparent');
+    }
+    let activeBtn = null;
     for (const cat of cats) {
-      bar.appendChild(el('button', {
+      const isAct = state.activeCategory === cat.id;
+      const btn = el('button', {
         type: 'button',
-        class: `chip${state.activeCategory === cat.id ? ' active' : ''}`,
+        class: `chip${isAct ? ' active' : ''}`,
         text: cat.label,
         onClick: () => {
           state.activeCategory = cat.id;
           renderCategories();
           loadFeed(cat.id);
         },
-      }));
+      });
+      if (isAct) activeBtn = btn;
+      bar.appendChild(btn);
+    }
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }
 
@@ -579,7 +602,7 @@
   }
 
   async function loadFeed(category) {
-    setFeedStatus(category.startsWith('yt_') ? 'Loading signed-in YouTube feed...' : 'Loading videos via yt-dlp...');
+    setFeedStatus(category.startsWith('yt_') ? 'Loading signed-in YouTube feed...' : 'Loading videos...');
     clear(qs('videoGrid'));
     try {
       let list = [];
@@ -958,6 +981,13 @@
     panel.appendChild(card);
   }
 
+  function sortChannelList(videos, order) {
+    const list = Array.isArray(videos) ? [...videos] : [];
+    if (order === 'popular') return list.sort((a, b) => (Number(b.viewCount) || -1) - (Number(a.viewCount) || -1));
+    if (order === 'oldest') return list.reverse();
+    return list;
+  }
+
   async function openChannelVideos(name, url) {
     if (!url) {
       performSearch(name);
@@ -965,16 +995,38 @@
     }
     state.currentView = 'search';
     showSection('feed');
-    qs('categoryBar').classList.add('hidden');
+    const bar = qs('categoryBar');
+    bar.classList.add('hidden');
+    clear(bar);
     qs('sectionHeader').classList.remove('hidden');
     renderSectionHeader(name);
     setFeedStatus(`Loading uploads from ${name}...`);
     clear(qs('videoGrid'));
     try {
       const vids = await api.getChannelVideos(url);
-      state.feedVideos = vids;
+      state.feedVideos = vids || [];
       setFeedStatus('');
-      renderVideoGrid(vids, 'No videos found on this channel.');
+      let activeSort = 'latest';
+      const drawSortBar = () => {
+        clear(bar);
+        if (state.feedVideos.length > 1) {
+          bar.classList.remove('hidden');
+          for (const opt of [{ id: 'latest', label: 'Latest' }, { id: 'popular', label: 'Popular' }, { id: 'oldest', label: 'Oldest' }]) {
+            bar.appendChild(el('button', {
+              type: 'button',
+              class: `chip${activeSort === opt.id ? ' active' : ''}`,
+              text: opt.label,
+              onClick: () => {
+                activeSort = opt.id;
+                drawSortBar();
+                renderVideoGrid(sortChannelList(state.feedVideos, activeSort), 'No videos found on this channel.');
+              },
+            }));
+          }
+        }
+      };
+      drawSortBar();
+      renderVideoGrid(sortChannelList(state.feedVideos, activeSort), 'No videos found on this channel.');
     } catch (err) {
       setFeedStatus(`Could not load channel: ${err.message}`, true);
     }
@@ -1138,6 +1190,29 @@
         el('button', { type: 'button', class: 'pill-btn danger', text: 'Reset Taste Profile', onClick: async () => { state.profile = await api.resetTasteProfile(); renderProfilePanel(); showToast('Taste profile reset'); } }),
       ),
     ));
+
+    if ((p.topics && p.topics.length) || (p.channels && p.channels.length)) {
+      const recapTopics = (p.topics || []).slice(0, 4);
+      const maxScore = Math.max(0.1, ...recapTopics.map((t) => Number(t.score) || 0));
+      const topCreator = p.channels?.[0]?.name || '';
+      const recapCard = el('div', { class: 'panel-card recap-card' },
+        el('h2', { text: 'Your Taste Recap' }),
+        el('div', { class: 'muted-small', style: { marginBottom: '10px' }, text: topCreator ? `Top creator: ${topCreator}` : 'Shaped locally by your recent watches' }),
+      );
+      for (const t of recapTopics) {
+        const pct = Math.max(8, Math.min(100, Math.round(((Number(t.score) || 0) / maxScore) * 100)));
+        const fill = el('div', { class: 'recap-bar-fill', style: { width: '0%' } });
+        requestAnimationFrame(() => { fill.style.width = `${pct}%`; });
+        recapCard.appendChild(el('div', { style: { marginBottom: '8px' } },
+          el('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: '12.5px' } },
+            el('span', { text: t.name }),
+            el('span', { style: { color: 'var(--primary)', fontWeight: '600' }, text: `${pct}%` }),
+          ),
+          el('div', { class: 'recap-bar-track' }, fill),
+        ));
+      }
+      panel.appendChild(recapCard);
+    }
 
     panel.appendChild(el('div', { class: 'panel-card' },
       el('h2', { text: 'Top Learned Topics' }),
@@ -1609,12 +1684,14 @@
     videoEl.addEventListener('play', () => {
       qs('btnPlayPause').textContent = '⏸';
       qs('miniPlayPause').textContent = '⏸';
+      qs('miniWave')?.classList.add('playing');
       pokeControls();
     });
     videoEl.addEventListener('pause', () => {
       stopSpeedBoost();
       qs('btnPlayPause').textContent = '▶';
       qs('miniPlayPause').textContent = '▶';
+      qs('miniWave')?.classList.remove('playing');
       stage.classList.remove('controls-hidden');
     });
     videoEl.addEventListener('ended', () => {
@@ -1726,10 +1803,48 @@
       videoEl.muted = videoEl.volume === 0;
       qs('btnMute').textContent = videoEl.muted ? '🔇' : '🔊';
     });
+    const formatSpeedLabel = (v) => `${Number(v.toFixed(2))}x`;
+    const applySpeedValue = (raw) => {
+      const snapped = Math.min(2, Math.max(0.5, Math.round(Number(raw || 1) * 20) / 20));
+      state.speedBeforeBoost = snapped;
+      videoEl.playbackRate = snapped;
+      if (qs('btnSpeedRuler')) qs('btnSpeedRuler').textContent = formatSpeedLabel(snapped);
+      const sel = qs('speedSelect');
+      if (sel && Array.from(sel.options).some((o) => Number(o.value) === snapped)) {
+        sel.value = String(snapped);
+      }
+      return snapped;
+    };
     qs('speedSelect').addEventListener('change', (e) => {
-      const val = Number(e.target.value) || 1;
-      state.speedBeforeBoost = val;
-      videoEl.playbackRate = val;
+      applySpeedValue(e.target.value);
+    });
+    let speedStartSnapshot = 1;
+    const syncSpeedDialog = (val) => {
+      const snapped = Math.min(2, Math.max(0.5, Math.round(Number(val || 1) * 20) / 20));
+      const readout = qs('speedReadout');
+      qs('speedRulerInput').value = String(snapped);
+      readout.textContent = formatSpeedLabel(snapped);
+      readout.classList.toggle('modified', Math.abs(snapped - 1) >= 0.01);
+      videoEl.playbackRate = snapped;
+      return snapped;
+    };
+    qs('btnSpeedRuler')?.addEventListener('click', () => {
+      speedStartSnapshot = videoEl.playbackRate || 1;
+      syncSpeedDialog(speedStartSnapshot);
+      qs('speedDialog').showModal();
+    });
+    qs('speedRulerInput')?.addEventListener('input', (e) => syncSpeedDialog(e.target.value));
+    document.querySelectorAll('[data-speed-snap]').forEach((btn) => {
+      btn.addEventListener('click', () => syncSpeedDialog(btn.dataset.speedSnap));
+    });
+    qs('speedCancelBtn')?.addEventListener('click', () => {
+      applySpeedValue(speedStartSnapshot);
+      qs('speedDialog').close();
+    });
+    qs('speedApplyBtn')?.addEventListener('click', () => {
+      applySpeedValue(qs('speedRulerInput').value);
+      qs('speedDialog').close();
+      showToast(`Speed ${formatSpeedLabel(videoEl.playbackRate)}`);
     });
     qs('qualitySelect').addEventListener('change', async (e) => {
       if (!state.currentStream) return;
@@ -1799,6 +1914,13 @@
       const res = await api.toggleLike(state.currentVideo);
       state.data.likedVideos = res.likedVideos;
       updatePlayerActionStates();
+      const likedNow = (res.likedVideos || []).some((v) => v.id === state.currentVideo.id);
+      const btn = qs('btnLike');
+      btn.classList.remove('like-pop');
+      if (likedNow) {
+        void btn.offsetWidth; // restart animation cleanly
+        btn.classList.add('like-pop');
+      }
     });
     qs('btnWatchLater').addEventListener('click', async () => {
       if (!state.currentVideo) return;

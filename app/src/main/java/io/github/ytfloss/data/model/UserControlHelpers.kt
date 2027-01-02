@@ -303,5 +303,31 @@ object UserControlHelpers {
         }
         return if (found.size >= 3) found.values.sortedBy { it.startSeconds } else emptyList()
     }
+
+    enum class ChannelSortOrder(val label: String) {
+        LATEST("Latest"),
+        POPULAR("Popular"),
+        OLDEST("Oldest"),
+    }
+
+    fun sortChannelVideos(videos: List<VideoItem>, order: ChannelSortOrder): List<VideoItem> {
+        return when (order) {
+            ChannelSortOrder.LATEST -> videos
+            ChannelSortOrder.POPULAR -> videos.sortedByDescending { it.viewCount }
+            ChannelSortOrder.OLDEST -> videos.reversed()
+        }
+    }
+
+    fun snapSpeed(raw: Float): Float {
+        val clamped = raw.coerceIn(0.5f, 2.0f)
+        return (kotlin.math.round(clamped * 20f) / 20f).coerceIn(0.5f, 2.0f)
+    }
+
+    fun formatSpeedRulerLabel(speed: Float): String {
+        val snapped = snapSpeed(speed)
+        val formatted = String.format(Locale.US, "%.2f", snapped).trimEnd('0').trimEnd('.')
+        return "${formatted}x"
+    }
 }
+
 

@@ -155,13 +155,84 @@ fun FlowBrandTopBar(
 }
 
 @Composable
+fun areSystemAnimationsEnabled(): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) > 0f
+        }.getOrDefault(true)
+    }
+}
+
+@Composable
+fun SoundWaveIndicator(
+    isPlaying: Boolean,
+    color: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier,
+) {
+    val animEnabled = areSystemAnimationsEnabled()
+    val transition = rememberInfiniteTransition(label = "soundWave")
+    val b1 by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+        label = "wave1",
+    )
+    val b2 by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse),
+        label = "wave2",
+    )
+    val b3 by transition.animateFloat(
+        initialValue = 0.40f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(370, easing = LinearEasing), RepeatMode.Reverse),
+        label = "wave3",
+    )
+    val bars = if (isPlaying && animEnabled) listOf(b1, b2, b3) else if (isPlaying) listOf(0.55f, 0.95f, 0.65f) else listOf(0.22f, 0.22f, 0.22f)
+    Row(
+        modifier = modifier.height(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        bars.forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height((14f * frac).dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(color),
+            )
+        }
+    }
+}
+
+@Composable
 fun FlowFilterChipRow(
     chips: List<String>,
     selectedChip: String,
     onChipSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val animEnabled = areSystemAnimationsEnabled()
+    androidx.compose.runtime.LaunchedEffect(selectedChip, chips) {
+        val idx = chips.indexOf(selectedChip)
+        if (idx >= 0) {
+            if (animEnabled) {
+                runCatching { listState.animateScrollToItem(idx, scrollOffset = -120) }
+            } else {
+                runCatching { listState.scrollToItem(idx, scrollOffset = -120) }
+            }
+        }
+    }
     LazyRow(
+        state = listState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -170,12 +241,12 @@ fun FlowFilterChipRow(
             val selected = chip == selectedChip
             val bgColor by animateColorAsState(
                 targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                animationSpec = tween(durationMillis = 160),
+                animationSpec = tween(durationMillis = if (animEnabled) 160 else 0),
                 label = "chipBg",
             )
             val contentColor by animateColorAsState(
                 targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
-                animationSpec = tween(durationMillis = 160),
+                animationSpec = tween(durationMillis = if (animEnabled) 160 else 0),
                 label = "chipFg",
             )
             val borderColor by animateColorAsState(
@@ -184,7 +255,7 @@ fun FlowFilterChipRow(
                 } else {
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
                 },
-                animationSpec = tween(durationMillis = 160),
+                animationSpec = tween(durationMillis = if (animEnabled) 160 else 0),
                 label = "chipBorder",
             )
             Surface(

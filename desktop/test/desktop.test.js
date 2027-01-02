@@ -385,4 +385,30 @@ test('rich text links, timestamps, auto-chapters, sleep countdown, and command p
   assert.equal(filterPaletteCommands(cmds, 'nonexistent').length, 0);
 });
 
+test('open-ui channel sort, speed ruler snap, and reduced-motion UI hooks work cleanly', () => {
+  const { sortChannelVideos, snapSpeed } = require('../src/main/formatters');
+  const vids = [
+    { id: '1', viewCount: 100 },
+    { id: '2', viewCount: 5000 },
+    { id: '3', viewCount: 400 },
+  ];
+  assert.deepEqual(sortChannelVideos(vids, 'latest').map((v) => v.id), ['1', '2', '3']);
+  assert.deepEqual(sortChannelVideos(vids, 'popular').map((v) => v.id), ['2', '3', '1']);
+  assert.deepEqual(sortChannelVideos(vids, 'oldest').map((v) => v.id), ['3', '2', '1']);
+
+  assert.equal(snapSpeed(0.1), 0.5);
+  assert.equal(snapSpeed(3.5), 2.0);
+  assert.equal(snapSpeed(1.23), 1.25);
+  assert.equal(snapSpeed(1.0), 1.0);
+
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(html, /id="speedDialog"/);
+  assert.match(html, /id="miniWave"/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /\.like-pop/);
+  assert.match(css, /\.recap-card/);
+});
+
+
 

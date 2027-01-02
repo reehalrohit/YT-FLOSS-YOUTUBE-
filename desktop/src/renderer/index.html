@@ -158,6 +158,7 @@
                         <option value="1.75">1.75x</option>
                         <option value="2">2x</option>
                       </select>
+                      <button id="btnSpeedRuler" class="ctrl-btn" type="button" title="Speed Ruler Slider">1x</button>
                       <button id="btnAudioMode" class="ctrl-btn" type="button" title="Audio Only Mode">♪</button>
                       <button id="btnPip" class="ctrl-btn" type="button" title="Picture-in-Picture (I)">PiP</button>
                       <button id="btnTheater" class="ctrl-btn" type="button" title="Theatre Mode (T)">▭</button>
@@ -230,7 +231,7 @@
         <div class="mini-left">
           <div id="miniVideoSlot" class="mini-video-slot"></div>
           <div class="mini-meta">
-            <div id="miniTitle" class="mini-title"></div>
+            <div class="mini-title-row"><span id="miniWave" class="sound-wave" aria-hidden="true"><span></span><span></span><span></span></span><span id="miniTitle" class="mini-title"></span></div>
             <div id="miniChannel" class="mini-channel"></div>
           </div>
         </div>
@@ -323,6 +324,27 @@
     </div>
     <div class="dialog-actions">
       <button type="button" id="sleepCloseBtn" class="pill-btn">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Spotify-style Ruler Speed Slider Dialog -->
+  <dialog id="speedDialog" closedby="any" aria-labelledby="speedDialogTitle">
+    <h1 id="speedDialogTitle" class="dialog-title">Playback Speed</h1>
+    <div id="speedReadout" class="speed-readout">1x</div>
+    <div class="speed-ruler-ticks" aria-hidden="true"></div>
+    <input id="speedRulerInput" type="range" class="speed-slider-input" min="0.5" max="2" step="0.05" value="1" aria-label="Playback speed ruler">
+    <div class="speed-snap-row">
+      <button type="button" class="pill-btn" data-speed-snap="0.5">0.5x</button>
+      <button type="button" class="pill-btn" data-speed-snap="0.75">0.75x</button>
+      <button type="button" class="pill-btn" data-speed-snap="1">1x</button>
+      <button type="button" class="pill-btn" data-speed-snap="1.25">1.25x</button>
+      <button type="button" class="pill-btn" data-speed-snap="1.5">1.5x</button>
+      <button type="button" class="pill-btn" data-speed-snap="1.75">1.75x</button>
+      <button type="button" class="pill-btn" data-speed-snap="2">2x</button>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="speedCancelBtn" class="pill-btn">Cancel</button>
+      <button type="button" id="speedApplyBtn" class="pill-btn primary">Apply</button>
     </div>
   </dialog>
 

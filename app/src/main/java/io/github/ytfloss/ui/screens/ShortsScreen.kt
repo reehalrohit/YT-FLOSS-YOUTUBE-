@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +65,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.launch
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -280,7 +283,35 @@ fun ShortsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            ShortActionButton(Icons.Outlined.ThumbUp, "Like") { onLikeShort(item) }
+                            var shortLiked by remember(item.id) { mutableStateOf(false) }
+                            val animEnabled = io.github.ytfloss.ui.components.areSystemAnimationsEnabled()
+                            val likeScale = remember(item.id) { androidx.compose.animation.core.Animatable(1f) }
+                            val likeTilt = remember(item.id) { androidx.compose.animation.core.Animatable(0f) }
+                            val likeScope = androidx.compose.runtime.rememberCoroutineScope()
+                            ShortActionButton(
+                                icon = if (shortLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                label = if (shortLiked) "Liked" else "Like",
+                                tint = if (shortLiked) MaterialTheme.colorScheme.primary else Color.White,
+                                iconModifier = androidx.compose.ui.graphics.graphicsLayer {
+                                    scaleX = likeScale.value
+                                    scaleY = likeScale.value
+                                    rotationZ = likeTilt.value
+                                },
+                            ) {
+                                shortLiked = !shortLiked
+                                onLikeShort(item)
+                                if (animEnabled && shortLiked) {
+                                    likeScope.launch {
+                                        likeScale.snapTo(0.85f)
+                                        likeTilt.snapTo(-14f)
+                                        likeScale.animateTo(1.25f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f))
+                                        likeScale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 400f))
+                                    }
+                                    likeScope.launch {
+                                        likeTilt.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 360f))
+                                    }
+                                }
+                            }
                             ShortActionButton(Icons.Outlined.BookmarkBorder, "Save") { onSaveShort(item) }
                             ShortActionButton(Icons.Outlined.Download, "Save file") { onDownloadClick(item) }
                             ShortActionButton(Icons.Outlined.Share, "Share") {
@@ -385,6 +416,8 @@ fun ShortsScreen(
 private fun ShortActionButton(
     icon: ImageVector,
     label: String,
+    tint: Color = Color.White,
+    iconModifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Column(
@@ -398,7 +431,7 @@ private fun ShortActionButton(
                 .background(Color.Black.copy(alpha = 0.42f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = label, tint = tint, modifier = iconModifier.size(22.dp))
         }
         Spacer(Modifier.height(3.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White)

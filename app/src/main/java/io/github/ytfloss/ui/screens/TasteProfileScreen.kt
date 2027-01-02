@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,6 +197,71 @@ fun TasteProfileScreen(
                             ProfileStatChip("Likes", profile.totalLikes.toString())
                             ProfileStatChip("Searches", profile.totalSearches.toString())
                             ProfileStatChip("Skips", profile.totalSkips.toString())
+                        }
+                    }
+                }
+            }
+
+            if (topTopics.isNotEmpty() || topChannels.isNotEmpty()) {
+                item(key = "taste_recap") {
+                    val animEnabled = io.github.ytfloss.ui.components.areSystemAnimationsEnabled()
+                    val recapTopics = topTopics.take(4)
+                    val topCreator = topChannels.firstOrNull()?.first?.name
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = 1.dp,
+                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.tertiary,
+                                ),
+                            ),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    Text("Your Taste Recap", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        text = topCreator?.let { "Top creator: $it" } ?: "Shaped locally by your recent watches",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(Icons.Outlined.AutoGraph, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            recapTopics.forEach { (topicItem, decayed) ->
+                                val targetFrac = (decayed / maxTopicWeight).toFloat().coerceIn(0.08f, 1f)
+                                val animatedFrac by androidx.compose.animation.core.animateFloatAsState(
+                                    targetValue = targetFrac,
+                                    animationSpec = androidx.compose.animation.core.tween(if (animEnabled) 520 else 0),
+                                    label = "recapBar_${topicItem.topic}",
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            text = topicItem.topic.replaceFirstChar { it.titlecase(Locale.ROOT) },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${(targetFrac * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { animatedFrac },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

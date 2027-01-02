@@ -13,6 +13,17 @@ data class ChangelogEntry(
 object AppChangelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.3.31",
+            title = "Fluid Motion, Speed Ruler & Recap Card",
+            highlights = listOf(
+                "Replaced the playback speed dropdown with a ruler-style speed slider sheet (0.5x–2x in 0.05x steps, quick-snap chips, live accent readout, Cancel restores previous speed)",
+                "Added spring pop & tilt Like micro-interactions in Video Player and Shorts (reduced-motion safe)",
+                "Auto-centering filter/channel chips plus Latest / Popular / Oldest sort pills on channel pages",
+                "Smooth ambient mood background crossfade in Music and an animated 3-bar sound-wave indicator on active mini-player playback",
+                "Added a Taste Recap spotlight card with gradient border and animated interest strength bars",
+            ),
+        ),
+        ChangelogEntry(
             version = "v0.3.30",
             title = "Player Power Controls, Timestamps & Auto-Chapters",
             highlights = listOf(

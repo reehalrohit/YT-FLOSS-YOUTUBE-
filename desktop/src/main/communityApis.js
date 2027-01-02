@@ -2,7 +2,7 @@
 
 const { extractVideoId } = require('./formatters');
 
-const USER_AGENT = 'YT-Floss-Desktop/0.3.30 (https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-)';
+const USER_AGENT = 'YT-Floss-Desktop/0.3.31 (https://github.com/reehalrohit/YT-FLOSS-YOUTUBE-)';
 
 async function fetchJson(url, timeoutMs = 8000) {
   const controller = new AbortController();

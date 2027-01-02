@@ -748,18 +748,7 @@ fun PlayerScreen(
                                     )
                                 }
                             }
-                            DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
-                                listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
-                                    DropdownMenuItem(
-                                        text = { Text(PlaybackHelpers.formatSpeedLabel(spd) + if (spd == playbackSpeed) "  ✓" else "") },
-                                        onClick = {
-                                            playbackSpeed = spd
-                                            showSpeedMenu = false
-                                            interactionTick++
-                                        },
-                                    )
-                                }
-                            }
+                            // Handled below via Spotify-style ruler speed slider sheet
                         }
 
                         // Quality selector (adaptive 1080p/1440p/2160p via MergingMediaSource)
@@ -1463,11 +1452,41 @@ fun PlayerScreen(
                 ) {
                     Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
                         Row(modifier = Modifier.height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val likeAnimEnabled = io.github.ytfloss.ui.components.areSystemAnimationsEnabled()
+                            val likePopScale = remember(video.id) { Animatable(1f) }
+                            val likePopTilt = remember(video.id) { Animatable(0f) }
+                            LaunchedEffect(isLiked) {
+                                if (isLiked && likeAnimEnabled) {
+                                    likePopScale.snapTo(0.84f)
+                                    likePopTilt.snapTo(-14f)
+                                    launch {
+                                        likePopScale.animateTo(1.26f, spring(dampingRatio = 0.45f, stiffness = 500f))
+                                        likePopScale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 400f))
+                                    }
+                                    launch {
+                                        likePopTilt.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 360f))
+                                    }
+                                } else {
+                                    likePopScale.snapTo(1f)
+                                    likePopTilt.snapTo(0f)
+                                }
+                            }
                             Row(
                                 modifier = Modifier.clickable(onClick = onToggleLike).padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, "Like", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    contentDescription = "Like",
+                                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer {
+                                            scaleX = likePopScale.value
+                                            scaleY = likePopScale.value
+                                            rotationZ = likePopTilt.value
+                                        },
+                                )
                                 val likes = Formatters.formatCount(details?.likeCount ?: -1L)
                                 if (likes.isNotBlank()) {
                                     Spacer(Modifier.width(6.dp))
@@ -1723,6 +1742,112 @@ fun PlayerScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showSpeedMenu) {
+        val startingSpeed = remember { playbackSpeed }
+        var draftSpeed by remember { mutableFloatStateOf(playbackSpeed.coerceIn(0.5f, 2.0f)) }
+        ModalBottomSheet(
+            onDismissRequest = {
+                playbackSpeed = startingSpeed
+                showSpeedMenu = false
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Playback Speed", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                val isModified = abs(draftSpeed - 1.0f) >= 0.01f
+                Text(
+                    text = UserControlHelpers.formatSpeedRulerLabel(draftSpeed),
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (isModified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.height(10.dp))
+                // Ruler tick marks (0.5x to 2.0x in 0.05x steps = 31 ticks)
+                Canvas(modifier = Modifier.fillMaxWidth().height(20.dp).padding(horizontal = 8.dp)) {
+                    val tickCount = 30
+                    for (i in 0..tickCount) {
+                        val x = size.width * (i.toFloat() / tickCount.toFloat())
+                        val isMajor = i % 5 == 0
+                        val h = if (isMajor) size.height else size.height * 0.48f
+                        drawLine(
+                            color = if (isMajor) Color.Gray.copy(alpha = 0.85f) else Color.Gray.copy(alpha = 0.4f),
+                            start = Offset(x, size.height - h),
+                            end = Offset(x, size.height),
+                            strokeWidth = if (isMajor) 3f else 1.5f,
+                        )
+                    }
+                }
+                Slider(
+                    value = draftSpeed,
+                    onValueChange = { raw ->
+                        val snapped = UserControlHelpers.snapSpeed(raw)
+                        draftSpeed = snapped
+                        playbackSpeed = snapped
+                    },
+                    valueRange = 0.5f..2.0f,
+                    steps = 29,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { snap ->
+                        val active = abs(draftSpeed - snap) < 0.01f
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                                draftSpeed = snap
+                                playbackSpeed = snap
+                            },
+                        ) {
+                            Text(
+                                text = UserControlHelpers.formatSpeedRulerLabel(snap),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            playbackSpeed = startingSpeed
+                            showSpeedMenu = false
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onBackground,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            playbackSpeed = draftSpeed
+                            showSpeedMenu = false
+                            interactionTick++
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Apply") }
                 }
             }
         }

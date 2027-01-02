@@ -91,8 +91,34 @@ fun MusicScreen(
 
     val isLocalTab = selectedMood == "Local"
     val displayedTracks = if (isLocalTab) localTracks else tracks
+    val animEnabled = io.github.ytfloss.ui.components.areSystemAnimationsEnabled()
+    val moodTint = when (selectedMood) {
+        "Lo-Fi" -> androidx.compose.ui.graphics.Color(0xFF4F46E5)
+        "Hip-Hop" -> androidx.compose.ui.graphics.Color(0xFFD97706)
+        "Electronic" -> androidx.compose.ui.graphics.Color(0xFF06B6D4)
+        "Rock" -> androidx.compose.ui.graphics.Color(0xFFDC2626)
+        "Indie" -> androidx.compose.ui.graphics.Color(0xFF10B981)
+        "Classical" -> androidx.compose.ui.graphics.Color(0xFF9333EA)
+        "Local" -> androidx.compose.ui.graphics.Color(0xFF0D9488)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val ambientColor by androidx.compose.animation.animateColorAsState(
+        targetValue = moodTint.copy(alpha = 0.22f),
+        animationSpec = androidx.compose.animation.core.tween(if (animEnabled) 420 else 0),
+        label = "musicMoodAmbient",
+    )
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(ambientColor, androidx.compose.ui.graphics.Color.Transparent),
+                    startY = 0f,
+                    endY = 560f,
+                ),
+            ),
+    ) {
         FlowBrandTopBar(
             title = "Music",
             onSearchClick = onSearchClick,

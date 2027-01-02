@@ -232,6 +232,19 @@ function filterPaletteCommands(commands, query) {
   });
 }
 
+function sortChannelVideos(videos, order = 'latest') {
+  const list = Array.isArray(videos) ? [...videos] : [];
+  if (order === 'popular') return list.sort((a, b) => (Number(b.viewCount) || -1) - (Number(a.viewCount) || -1));
+  if (order === 'oldest') return list.reverse();
+  return list;
+}
+
+function snapSpeed(raw) {
+  const n = Number(raw);
+  const clamped = Number.isFinite(n) ? Math.min(2.0, Math.max(0.5, n)) : 1.0;
+  return Math.min(2.0, Math.max(0.5, Math.round(clamped * 20) / 20));
+}
+
 module.exports = {
   formatDuration,
   formatTimeCode,
@@ -248,5 +261,7 @@ module.exports = {
   parseDescriptionChapters,
   formatSleepCountdown,
   filterPaletteCommands,
+  sortChannelVideos,
+  snapSpeed,
 };
 
