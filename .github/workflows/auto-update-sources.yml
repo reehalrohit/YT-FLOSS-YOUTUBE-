@@ -2,8 +2,8 @@ name: Auto-Update Sources & Release
 
 on:
   schedule:
-    # Check upstream extractor sources daily at 06:00 UTC (11:30 AM IST)
-    - cron: '0 6 * * *'
+    # Check upstream extractor sources every week (Mondays at 06:00 UTC / 11:30 AM IST)
+    - cron: '0 6 * * 1'
   workflow_dispatch:
     inputs:
       force_release:
@@ -184,8 +184,50 @@ jobs:
 
           force = os.environ.get("FORCE_RELEASE", "false").lower() == "true"
 
+          def write_summary(lines):
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if not summary_path:
+                  return
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+
+          def sync_desktop_newpipe(new_ver: str):
+              files_updated = []
+              bridge_gradle = Path("desktop/newpipe-bridge/build.gradle.kts")
+              if bridge_gradle.exists():
+                  txt = bridge_gradle.read_text(encoding="utf-8")
+                  updated = re.sub(
+                      r'(implementation\("com\.github\.teamnewpipe:NewPipeExtractor:)[^"]+("\))',
+                      rf'\g<1>{new_ver}\g<2>',
+                      txt,
+                      count=1,
+                  )
+                  if updated != txt:
+                      bridge_gradle.write_text(updated, encoding="utf-8")
+                      files_updated.append(str(bridge_gradle))
+              bridge_java = Path("desktop/newpipe-bridge/src/main/java/io/github/ytfloss/bridge/NewPipeBridge.java")
+              if bridge_java.exists():
+                  txt = bridge_java.read_text(encoding="utf-8")
+                  updated = re.sub(
+                      r'(private static final String NEWPIPE_VERSION = ")[^"]+(";)',
+                      rf'\g<1>{new_ver}\g<2>',
+                      txt,
+                      count=1,
+                  )
+                  if updated != txt:
+                      bridge_java.write_text(updated, encoding="utf-8")
+                      files_updated.append(str(bridge_java))
+              return files_updated
+
           if not pending and not force:
               print("All bundled extractor sources are already up to date.")
+              write_summary([
+                  "### Weekly Source Update Check",
+                  f"- **NewPipeExtractor:** `{cur_newpipe}` (latest: `{cand_newpipe or 'n/a'}`)",
+                  f"- **youtubedl-android:** `{cur_ytdl}` (latest: `{cand_ytdl or 'n/a'}`)",
+                  f"- **Upstream yt-dlp:** `{latest_ytdlp_upstream or 'n/a'}`",
+                  "- **Result:** No update needed — skipped release.",
+              ])
               set_output("should_release", "false")
               sys.exit(0)
 
@@ -216,11 +258,22 @@ jobs:
           if not accepted and not force:
               print("::warning::No compatible source updates passed verification; skipping release.")
               toml_path.write_text(orig_toml, encoding="utf-8")
+              write_summary([
+                  "### Weekly Source Update Check",
+                  f"- **Pending updates failed verification:** {', '.join(f'{lbl} ({o} -> {n})' for _, lbl, o, n in pending)}",
+                  "- **Result:** Skipped release to avoid shipping a broken build.",
+              ])
               set_output("should_release", "false")
               sys.exit(0)
 
           new_tag = next_patch_tag()
           new_ver = new_tag.lstrip("v")
+
+          # Sync desktop NewPipeExtractor bridge when NewPipeExtractor updates
+          extra_files = []
+          for key, _, _, new_v in accepted:
+              if key == "newpipeExtractor":
+                  extra_files.extend(sync_desktop_newpipe(new_v))
 
           # Bump fallback versionName / versionCode in app/build.gradle.kts
           gradle_path = Path("app/build.gradle.kts")
@@ -234,6 +287,8 @@ jobs:
           bullets = []
           for _, label, old_v, new_v in accepted:
               bullets.append(f"Updated {label} from {old_v} to {new_v}")
+          if extra_files:
+              bullets.append("Synced desktop NewPipeExtractor bridge version to match")
           if latest_ytdlp_upstream:
               bullets.append(f"Checked upstream yt-dlp release ({latest_ytdlp_upstream})")
           if not bullets:
@@ -261,12 +316,21 @@ jobs:
           commit_msg = f"chore(sources): auto-update extractors ({new_tag})"
           subprocess.check_call(["git", "config", "user.name", "github-actions[bot]"])
           subprocess.check_call(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"])
-          subprocess.check_call(["git", "add", "gradle/libs.versions.toml", "app/build.gradle.kts", "app/src/main/java/io/github/ytfloss/data/community/AppChangelog.kt"])
+          staged = [
+              "gradle/libs.versions.toml",
+              "app/build.gradle.kts",
+              "app/src/main/java/io/github/ytfloss/data/community/AppChangelog.kt",
+          ] + extra_files
+          subprocess.check_call(["git", "add"] + staged)
           subprocess.check_call(["git", "commit", "-m", commit_msg])
           subprocess.check_call(["git", "tag", "-a", new_tag, "-m", commit_msg])
           subprocess.check_call(["git", "push", "origin", "main", f"refs/tags/{new_tag}"])
 
           changelog_md = "\n".join(f"- {b}" for b in bullets)
+          write_summary([
+              f"### Weekly Source Update Check — Released `{new_tag}`",
+              *(f"- {b}" for b in bullets),
+          ])
           set_output("should_release", "true")
           set_output("tag", new_tag)
           set_output("changelog_body", changelog_md)
