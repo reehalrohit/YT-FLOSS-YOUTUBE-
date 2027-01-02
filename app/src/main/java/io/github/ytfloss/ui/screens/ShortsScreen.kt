@@ -292,7 +292,7 @@ fun ShortsScreen(
                                 icon = if (shortLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                                 label = if (shortLiked) "Liked" else "Like",
                                 tint = if (shortLiked) MaterialTheme.colorScheme.primary else Color.White,
-                                iconModifier = androidx.compose.ui.graphics.graphicsLayer {
+                                iconModifier = Modifier.graphicsLayer {
                                     scaleX = likeScale.value
                                     scaleY = likeScale.value
                                     rotationZ = likeTilt.value
